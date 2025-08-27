@@ -1,0 +1,53 @@
+[project]
+name = "master_thesis"
+version = "0.1.0"
+description = "Code for Master Thesis about 'Representation Learning for Hybrid Patient Data'"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["matplotlib>=3.10.5", "numpy>=2.3.2", "pandas>=2.3.1"]
+
+[project.scripts]
+preprocessor = "rlhpd.data.preprocessor:main"
+
+[project.optional-dependencies]
+cuda = ["torch==2.7.1+cu128"]
+rocm = ["torch==2.7.1+rocm6.3", "pytorch-triton-rocm==3.3.1"]
+cpu = ["torch==2.7.1"]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }, { extra = "rocm" }]]
+package = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cuda", extra = "cuda" },
+    { index = "pytorch-rocm", extra = "rocm" },
+]
+pytorch-triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm6.3"
+explicit = true
+
+[build-system]
+requires = ["setuptools>=42"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["rlhpd"]
+package-dir = { rlhpd = "code" }
+
+[tool.ruff.per-file-ignores]
+"__init__.py" = ["F401"]
