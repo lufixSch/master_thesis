@@ -3,6 +3,7 @@ from pandas import DataFrame, read_csv
 
 from ..const import DATA_DIR
 
+
 def load_eicu_table(name: str, location: Path = DATA_DIR / "eicu" / "2.0") -> DataFrame:
     """Load a table from the eICU dataset.
 
