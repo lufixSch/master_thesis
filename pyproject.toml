@@ -5,9 +5,11 @@ description = "Code for Master Thesis about 'Representation Learning for Hybrid 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "h5py>=3.14.0",
     "matplotlib>=3.10.5",
     "numpy>=2.3.2",
     "pandas[hdf5]>=2.3.1",
+    "parmap>=1.7.0",
     "requests>=2.32.5",
     "scipy>=1.16.1",
 ]

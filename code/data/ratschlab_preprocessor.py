@@ -1,9 +1,14 @@
 from argparse import ArgumentParser
+from functools import partial
 import gc
+from glob import glob
 from pathlib import Path
 from multiprocessing import Pool
 import pickle
 import pandas as pd
+import numpy as np
+import h5py
+import parmap
 
 from .ratschlab_preproc import (
     save_all_pids,
@@ -13,6 +18,7 @@ from .ratschlab_preproc import (
     timegrid_one_batch,
     label_data_one_batch,
     save_variable_quantiles,
+    save_model_inputs,
 )
 from .loader import load_eicu_table, load_eicu_table_chunks
 from ..const import DATA_DIR
@@ -117,6 +123,115 @@ def hdf_convert_memory_efficient(
                 store.append(
                     dset_key, chunk, format="table", data_columns=["patientunitstayid"]
                 )
+
+
+def run_timegrid_one_batch(
+    hdf_dir: Path,
+    out_dir: Path,
+    included_pids: Path,
+    patient_batches: Path,
+    lab_vars: Path,
+    quantiles: Path,
+    static: Path,
+    time_grid: Path,
+    create_static: bool,
+    create_dynamic: bool,
+    dset_key: str,
+    debug: bool,
+    batch: int,
+):
+    """Run `timegrid_one_batch` for a given batch"""
+
+    timegrid_one_batch(
+        {
+            "input_patient_table": hdf_dir / "patient.h5",
+            "input_admission_table": hdf_dir / "admissionDx.h5",
+            "input_apache_aps_var_table": hdf_dir / "apacheApsVar.h5",
+            "input_apache_patient_result_table": hdf_dir / "apachePatientResult.h5",
+            "input_apache_pred_var_table": hdf_dir / "apachePredVar.h5",
+            "input_lab_table": hdf_dir / "lab.h5",
+            "input_vital_periodic_table": hdf_dir / "vitalPeriodic.h5",
+            "input_vital_aperiodic_table": hdf_dir / "vitalAperiodic.h5",
+            "selected_pid_list": included_pids,
+            "pid_batch_file": patient_batches,
+            "selected_lab_vars": lab_vars,
+            "quantile_dict": quantiles,
+            "output_static_dir": static,
+            "output_dynamic_dir": time_grid,
+            "log_dir": out_dir / "logs",
+            "create_static": create_static,
+            "create_dynamic": create_dynamic,
+            "batch_id": batch,
+            "run_mode": "INTERACTIVE",
+            "hdf_comp_level": 5,
+            "hdf_comp_alg": "blosc:lz4",
+            "output_dset_id": dset_key,
+            "debug": debug,
+        }
+    )
+
+
+def run_label_one_batch(
+    hdf_dir: Path,
+    out_dir: Path,
+    time_grid: Path,
+    patient_batches: Path,
+    labels: Path,
+    dset_key: str,
+    batch: int,
+):
+    """Run `timegrid_one_batch` for a given batch"""
+
+    label_data_one_batch(
+        {
+            "imputed_data_dir": time_grid,
+            "input_patient_table": hdf_dir / "patient.h5",
+            "pid_batch_file": patient_batches,
+            "output_dynamic_endpoint_dir": labels,
+            "log_dir": out_dir / "logs",
+            "batch_id": batch,
+            "hdf_comp_level": 5,
+            "hdf_comp_alg": "blosc:lz4",
+            "output_dset_id": dset_key,
+            "run_mode": "INTERACTIVE",
+        }
+    )
+
+
+def parmap_batch_generator(
+    data_total: list[str], endpoints_total: list[str], max_n_step: int
+):
+    time_series_all = []
+    time_series_endpoint_all = []
+
+    data_frame = pd.concat([pd.read_hdf(p) for p in data_total]).fillna(0)
+    data_frame_endpoint = pd.concat([pd.read_hdf(p) for p in endpoints_total]).fillna(0)
+
+    mins_dynamic = data_frame.min(numeric_only=True)
+    scales_dynamic = data_frame.max(numeric_only=True) - data_frame.min(
+        numeric_only=True
+    )
+
+    assert not data_frame.isnull().values.any(), "No NaNs allowed"
+    assert not data_frame_endpoint.isnull().values.any(), "No NaNs allowed"
+    patients = data_frame.patientunitstayid.unique()
+
+    temp = parmap.map(
+        save_model_inputs.get_patient_last,
+        patients,
+        data_frame,
+        data_frame_endpoint,
+        max_n_step,
+        mins_dynamic,
+        scales_dynamic,
+    )
+
+    for a in range(len(temp)):
+        for b in range(len(temp[a][1])):
+            time_series_endpoint_all.append(temp[a][1][b])
+            time_series_all.append(temp[a][0][b])
+
+    return np.array(time_series_all), np.array(time_series_endpoint_all)
 
 
 def main():
@@ -392,44 +507,32 @@ def main():
     time_grid = out_dir / "time_grid"
     static = out_dir / "static"
 
-    def run_timegrid_one_batch(batch: int):
-        """Run `timegrid_one_batch` for a given batch"""
-
-        timegrid_one_batch(
-            {
-                "input_patient_table": hdf_dir / "patient.h5",
-                "input_admission_table": hdf_dir / "admissionDx.h5",
-                "input_apache_aps_var_table": hdf_dir / "apacheApsVar.h5",
-                "input_apache_patient_result_table": hdf_dir / "apachePatientResult.h5",
-                "input_apache_pred_var_table": hdf_dir / "apachePredVar.h5",
-                "input_lab_table": hdf_dir / "lab.h5",
-                "input_vital_periodic_table": hdf_dir / "vitalPeriodic.h5",
-                "input_vital_aperiodic_table": hdf_dir / "vitalAperiodic.h5",
-                "selected_pid_list": included_pids,
-                "pid_batch_file": patient_batches,
-                "selected_lab_vars": lab_vars,
-                "quantile_dict": quantiles,
-                "output_static_dir": static,
-                "output_dynamic_dir": time_grid,
-                "log_dir": out_dir / "logs",
-                "create_static": args.create_static,
-                "create_dynamic": args.create_dynamic,
-                "batch_id": batch,
-                "run_mode": "INTERACTIVE",
-                "hdf_comp_level": 5,
-                "hdf_comp_alg": "blosc:lz4",
-                "output_dset_id": dset_key,
-                "debug": debug,
-            }
-        )
-
     if not args.skip or not time_grid.exists() or not static.exists():
         print_step("Create time grid")
 
         time_grid.mkdir(parents=True, exist_ok=True)
         static.mkdir(parents=True, exist_ok=True)
 
-        pool.map(run_timegrid_one_batch, batches)
+        map_fnc = partial(
+            run_timegrid_one_batch,
+            hdf_dir,
+            out_dir,
+            included_pids,
+            patient_batches,
+            lab_vars,
+            quantiles,
+            static,
+            time_grid,
+            args.create_static,
+            args.create_dynamic,
+            dset_key,
+            debug,
+        )
+
+        pool.map(
+            map_fnc,
+            batches,
+        )
     else:
         print_step("Skipping time grid creation")
 
@@ -437,27 +540,33 @@ def main():
     # Skip if `labels` already exists
     labels = out_dir / "labels"
 
-    def run_label_one_batch(batch: int):
-        """Run `timegrid_one_batch` for a given batch"""
-
-        label_data_one_batch(
-            {
-                "imputed_data_dir": time_grid,
-                "input_patient_table": hdf_dir / "patient.h5",
-                "pid_batch_file": patient_batches,
-                "output_dynamic_endpoint_dir": labels,
-                "log_dir": out_dir / "logs",
-                "batch_id": batch,
-                "hdf_comp_level": 5,
-                "hdf_comp_alg": "blosc:lz4",
-                "output_dset_id": dset_key,
-                "run_mode": "INTERACTIVE",
-            }
-        )
-
     if not args.skip or not labels.exists():
         print_step("Create labels")
         labels.mkdir(parents=True, exist_ok=True)
-        pool.map(run_label_one_batch, batches)
+
+        map_fnc = partial(
+            run_label_one_batch,
+            hdf_dir,
+            out_dir,
+            time_grid,
+            patient_batches,
+            labels,
+            dset_key,
+        )
+
+        pool.map(map_fnc, batches)
     else:
         print_step("Skipping label creation")
+
+    # Create model inputs
+    # Is never skipped
+    data_total = glob(str(time_grid / "batch_*.h5"))
+    endpoints_total = glob(str(labels / "batch_*.h5"))
+
+    data, labels = parmap_batch_generator(data_total, endpoints_total, max_n_step=72)
+    labels = np.array(labels)
+    data = np.array(data)
+    hf = h5py.File(out_dir / "eICU_data.h5", "w")
+    hf.create_dataset("x", data=data)
+    hf.create_dataset("y", data=labels)
+    hf.close()
