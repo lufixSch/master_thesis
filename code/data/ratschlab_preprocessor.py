@@ -1,9 +1,11 @@
 from argparse import ArgumentParser
+import gc
 from pathlib import Path
 from multiprocessing import Pool
 import pickle
+import pandas as pd
+
 from .ratschlab_preproc import (
-    hdf_convert,
     save_all_pids,
     filter_patients,
     compute_patient_batches,
@@ -12,14 +14,109 @@ from .ratschlab_preproc import (
     label_data_one_batch,
     save_variable_quantiles,
 )
-
+from .loader import load_eicu_table, load_eicu_table_chunks
 from ..const import DATA_DIR
 
 RESULT_DIR = DATA_DIR / "eicu" / "ratschlab_preproc"
 
+TABLES = [
+    "admissionDrug",
+    "admissionDx",
+    "allergy",
+    "apacheApsVar",
+    "apachePatientResult",
+    "apachePredVar",
+    "carePlanCareProvider",
+    "carePlanEOL",
+    "carePlanGeneral",
+    "carePlanGoal",
+    "carePlanInfectiousDisease",
+    "customLab",
+    "diagnosis",
+    "hospital",
+    "infusionDrug",
+    "intakeOutput",
+    "lab",
+    "medication",
+    "microLab",
+    "note",
+    "nurseAssessment",
+    "nurseCare",
+    "nurseCharting",
+    "pastHistory",
+    "patient",
+    "physicalExam",
+    "respiratoryCare",
+    "respiratoryCharting",
+    "treatment",
+    "vitalAperiodic",
+]
+
+LARGE_TABLES = [
+    "vitalPeriodic",
+]
+
 
 def print_step(text: str):
     print(f"--- {text} ---")
+
+
+def hdf_convert_memory_efficient(
+    source: Path,
+    dest: Path,
+    dset_key: str,
+    chunksize: int = 10000,
+    compression_level: int = 5,
+    compression_algorithm: str = "blosc:lz4",
+    skip_existing: bool = False,
+):
+    """Memory efficient convertion to HDF"""
+
+    for table in TABLES:
+        out_path = dest / f"{table}.h5"
+        if skip_existing and out_path.exists():
+            print("Skipping table {}".format(table))
+            continue
+
+        print("Processing table {}".format(table))
+
+        df = load_eicu_table(table, location=source)
+        df.to_hdf(
+            out_path,
+            key=dset_key,
+            mode="w",
+            format="table",
+            data_columns=["patientunitstayid"],
+            complevel=compression_level,
+            complib=compression_algorithm,
+        )
+
+        # Ensure dataframe is removed from memory before next one is loaded
+        # Reduces memory footprint
+        del df
+        gc.collect()
+
+    # Large tables are converted chunk wise
+    for table in LARGE_TABLES:
+        out_path = dest / f"{table}.h5"
+        if skip_existing and out_path.exists():
+            print("Skipping table {}".format(table))
+            continue
+
+        print("Processing table {}".format(table))
+
+        with pd.HDFStore(
+            out_path,
+            mode="w",
+            complevel=compression_level,
+            complib=compression_algorithm,
+        ) as store:
+            for chunk in load_eicu_table_chunks(
+                table, location=source, chunksize=chunksize
+            ):
+                store.append(
+                    dset_key, chunk, format="table", data_columns=["patientunitstayid"]
+                )
 
 
 def main():
@@ -62,6 +159,14 @@ def main():
         type=int,
         default=4,
         help="Number of processes to use for parallel processing",
+    )
+
+    # HDF conversion configuration
+    parser.add_argument(
+        "--chunk-size",
+        type=int,
+        default=10000,
+        help="Size of chunks when reading CSV (larger chunks may increas speed on cost of memory usage)",
     )
 
     # Patient filtering arguments
@@ -117,29 +222,36 @@ def main():
     # Default values
     dset_key = "data"
 
-    hdf_dir = Path(args.hdf_dir)
+    sourc_dir = Path(args.source)
+    hdf_dir = Path(args.hdf_out)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    debug = args.debug
+
     # Convert to eICU data to HDF
     # Skip if HDF files already exist
-    if not args.skip or not hdf_dir.exists() or not list(hdf_dir.glob("*.h5")):
-        print_step("Convert to HDF")
+    print_step("Convert to HDF")
+    hdf_dir.mkdir(parents=True, exist_ok=True)
 
-        hdf_dir.mkdir(parents=True, exist_ok=True)
+    # hdf_convert(
+    #     {
+    #         "dset_key": dset_key,
+    #         "hdf_comp_level": 5,
+    #         "hdf_comp_alg": "blosc:lz4",
+    #         "source_data_dir": sourc_dir,
+    #         "dest_dir": hdf_dir,
+    #     }
+    # )
 
-        hdf_convert(
-            {
-                "dset_key": dset_key,
-                "hdf_comp_level": 5,
-                "hdf_comp_alg": "blosc:lz4",
-                "source_data_dir": args.source,
-                "dest_dir": args.hdf_out,
-            }
-        )
-    else:
-        print_step("Skipping conversion to HDF")
+    hdf_convert_memory_efficient(
+        sourc_dir,
+        hdf_dir,
+        dset_key,
+        chunksize=args.chunk_size,
+        skip_existing=args.skip,
+    )
 
     # Save all existing pids for filtering
     # Skip if `all_pids` already exists
@@ -225,7 +337,7 @@ def main():
                 "output_selected_per_vars": periodic_vars,
                 "output_selected_aper_vars": aperiodic_vars,
                 "output_selected_lab_vars": lab_vars,
-                "debug_mode": args.debug,
+                "debug_mode": debug,
                 "required_var_freq": args.min_var_percent,
             }
         )
@@ -307,7 +419,7 @@ def main():
                 "hdf_comp_level": 5,
                 "hdf_comp_alg": "blosc:lz4",
                 "output_dset_id": dset_key,
-                "debug": args.debug,
+                "debug": debug,
             }
         )
 

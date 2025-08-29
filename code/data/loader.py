@@ -1,10 +1,161 @@
+import csv
 from pathlib import Path
 from pandas import DataFrame, read_csv
+from numpy import float64, int32, int64, uint32, uint8
+from pandas.io.parsers import TextFileReader
 
 from ..const import DATA_DIR
 
+# DTypes for table collumns to improve loading time and memory footprint
+# NOTE: Some int/uint types are smaller than described in the schema.
+# All changes where checked for overflows.
+EICU_DTYPES = {
+    "admissionDrug": {
+        "drugnotetype": "category",
+        "specialtytype": "category",
+        "usertype": "category",
+        "drugname": "category",
+        "drugunit": "category",
+        "drugadmitfrequency": "category",
+    },
+    "admissionDx": {
+        "admitdxpath": "category",
+        "admitdxname": "category",
+        "admitdxtext": "category",
+    },
+    "carePlanCareProvider": {
+        "specialty": "category",
+        "interventioncategory": "category",
+        "managingphysician": "category",
+    },
+    "carePlanGeneral": {"cplgroup": "category", "cplitemvalue": "category"},
+    "diagnosis": {
+        "diagnosisstring": "category",
+        "icd9code": "category",
+        "diagnosispriority": "category",
+    },
+    "infusionDrug": {
+        "drugname": "category",
+        "drugrate": object,  # Mostly float but some values are strings
+    },
+    "intakeOutput": {
+        "intakeoutputid": uint32,
+        "cellpath": "category",
+        "celllabel": "category",
+    },
+    "lab": {
+        "labid": uint32,
+        "labtypeid": uint8,
+        "labname": "category",
+        "labresulttext": object,  # Mostly float but some values are strings
+        "labmeasurenamesystem": "category",
+        "labmeasurenameinterface": "category",
+    },
+    "medication": {
+        "medicationid": uint32,
+        "drugivadmixture": "category",
+        "drugordercancelled": "category",
+        "drugname": "category",
+        "dosage": "category",
+        "routeadmin": "category",
+        "frequency": "category",
+        "loadingdose": "category",
+        "prn": "category",
+    },
+    "note": {
+        "notetype": "category",
+        "notepath": "category",
+        "notevalue": "category",
+        "notetext": "category",
+    },
+    "nurseAssessment": {
+        "nurseassessid": uint32,
+        "cellattributepath": "category",
+        "celllabel": "category",
+        "cellattribute": "category",
+        "cellattributevalue": "category",
+    },
+    "nurseCare": {
+        "nurseid": uint32,
+        "celllabel": "category",
+        "cellattributepath": "category",
+        "cellattribute": "category",
+        "cellattributevalue": "category",
+    },
+    "nurseCharting": {
+        "nursingchartoffset": int32,
+        "nursingchartentryoffset": int32,
+        "nursingchartid": uint32,
+        "nursingchartcelltypecat": "category",
+        "nursingchartcelltypevallabel": "category",
+        "nursingchartcelltypevalname": "category",
+        "nursingchartvalue": "category",
+    },
+    "pastHistory": {
+        "pasthistoryid": uint32,
+        "pasthistorynotetype": "category",
+        "pasthistorypath": "category",
+        "pasthistoryvalue": "category",
+        "pasthistoryvaluetext": "category",
+    },
+    "physicalExam": {
+        "physicalexamid": uint32,
+        "physicalexampath": "category",
+        "physicalexamvalue": "category",
+        "physicalexamtext": "category",
+    },
+    "respiratoryCare": {
+        "airwayposition": object,
+        "airwaysize": object,
+        "apneaparms": object,
+        "setapneafio2": object,
+        "setapneainsptime": object,
+        "setapneainterval": object,
+        "setapneaippeephigh": object,
+        "setapneapeakflow": object,
+        "setapneatv": object,
+    },
+    "respiratoryCharting": {
+        "respchartid": uint32,
+        "respcharttypecat": "category",
+        "respchartvaluelabel": "category",
+        "respchartvalue": object,
+    },
+    "treatment": {
+        "treatmentid": uint32,
+        "treatmentstring": "category",
+    },
+    "vitalAperiodic": {
+        "vitalaperiodicid": uint32
+    },
+    "vitalPeriodic": {
+        "vitalperiodicid": uint32,
+        "observationoffset": int64,
+        "temperature": float64,
+        "sao2": float64,
+        "heartrate": float64,
+        "respiration": float64,
+        "cvp": float64,
+        "etco2": float64,
+        "systemicsystolic": float64,
+        "systemicdiastolic": float64,
+        "systemicmean": float64,
+        "pasystolic": float64,
+        "padiastolic": float64,
+        "pamean": float64,
+        "st1": float64,
+        "st2": float64,
+        "st3": float64,
+        "icp": float64,
+    },
+}
 
-def load_eicu_table(name: str, location: Path = DATA_DIR / "eicu" / "2.0") -> DataFrame:
+EICU_DTYPES_DEFAULT = {"patientunitstayid": uint32}
+
+
+def load_eicu_table(
+    name: str, location: Path = DATA_DIR / "eicu" / "2.0", chunksize: int | None = None
+) -> DataFrame:
     """Load a table from the eICU dataset.
 
     Args:
@@ -15,4 +166,38 @@ def load_eicu_table(name: str, location: Path = DATA_DIR / "eicu" / "2.0") -> Da
         A pandas DataFrame containing the loaded data.
     """
 
-    return read_csv(location / f"{name}.csv.gz", compression="gzip")
+    dtype_dict: dict = EICU_DTYPES.get(name, {})
+    dtype_dict.update(EICU_DTYPES_DEFAULT)
+
+    return read_csv(
+        location / f"{name}.csv.gz",
+        quoting=csv.QUOTE_ALL,
+        compression="gzip",
+        dtype=dtype_dict,
+    )
+
+
+def load_eicu_table_chunks(
+    name: str, location: Path = DATA_DIR / "eicu" / "2.0", chunksize: int = 10000
+) -> TextFileReader:
+    """Load a table from the eICU dataset in chunks
+
+    Args:
+        name: Name of the table to load (without file extension).
+        location: Path to the directory containing the eICU data (default is DATA_DIR / "eicu" / "2.0").
+        chunksize: Rows per chunk
+
+    Returns:
+        A pandas TextFileReader containing the loaded data.
+    """
+
+    dtype_dict: dict = EICU_DTYPES.get(name, {})
+    dtype_dict.update(EICU_DTYPES_DEFAULT)
+
+    return read_csv(
+        location / f"{name}.csv.gz",
+        quoting=csv.QUOTE_ALL,
+        compression="gzip",
+        dtype=dtype_dict,
+        chunksize=chunksize,
+    )
