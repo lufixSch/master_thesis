@@ -1,8 +1,10 @@
 import csv
 from pathlib import Path
-from pandas import DataFrame, read_csv
+import typing
+from pandas import DataFrame, read_csv, read_hdf
 from numpy import float64, int32, int64, uint32, uint8
 from pandas.io.parsers import TextFileReader
+from pandas.io.pytables import TableIterator
 
 from ..const import DATA_DIR
 
@@ -125,9 +127,7 @@ EICU_DTYPES = {
         "treatmentid": uint32,
         "treatmentstring": "category",
     },
-    "vitalAperiodic": {
-        "vitalaperiodicid": uint32
-    },
+    "vitalAperiodic": {"vitalaperiodicid": uint32},
     "vitalPeriodic": {
         "vitalperiodicid": uint32,
         "observationoffset": int64,
@@ -153,9 +153,7 @@ EICU_DTYPES = {
 EICU_DTYPES_DEFAULT = {"patientunitstayid": uint32}
 
 
-def load_eicu_table(
-    name: str, location: Path = DATA_DIR / "eicu" / "2.0", chunksize: int | None = None
-) -> DataFrame:
+def load_eicu_table(name: str, location: Path = DATA_DIR / "eicu" / "2.0") -> DataFrame:
     """Load a table from the eICU dataset.
 
     Args:
@@ -199,5 +197,58 @@ def load_eicu_table_chunks(
         quoting=csv.QUOTE_ALL,
         compression="gzip",
         dtype=dtype_dict,
+        chunksize=chunksize,
+    )
+
+
+def load_eicu_hdf(
+    name: str,
+    location: Path = DATA_DIR / "eicu" / "hdf",
+    key: str = "data",
+    where: str | None = None,
+) -> DataFrame:
+    """Load a table from the eICU dataset in HDF format.
+
+    Args:
+        name: Name of the table to load (without file extension).
+        location: Path to the directory containing the eICU HDF data (default is DATA_DIR / "eicu" / "hdf").
+        key: The key within the HDF file to load (default is "data").
+        where: A Numexpr expression to filter rows (optional).
+
+    Returns:
+        A pandas DataFrame containing the loaded data.
+    """
+
+    return typing.cast(
+        DataFrame, read_hdf(location / f"{name}.h5", key=key, mode="r", where=where)
+    )
+
+
+def load_eicu_hdf_chunks(
+    name: str,
+    location: Path = DATA_DIR / "eicu" / "hdf",
+    key: str = "data",
+    chunksize: int = 10000,
+    where: str | None = None,
+) -> TableIterator:
+    """Load a table from the eICU dataset in HDF format in chunks.
+
+    Args:
+        name: Name of the table to load (without file extension).
+        location: Path to the directory containing the eICU HDF data (default is DATA_DIR / "eicu" / "hdf").
+        key: The key within the HDF file to load (default is "data").
+        chunksize: Number of rows per chunk.
+        where: A Numexpr expression to filter rows (optional).
+
+    Yields:
+        An iterator of pandas DataFrames containing the loaded data chunks.
+    """
+
+    return read_hdf(
+        location / f"{name}.h5",
+        key=key,
+        mode="r",
+        where=where,
+        iterator=True,
         chunksize=chunksize,
     )
