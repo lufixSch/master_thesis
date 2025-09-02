@@ -9,8 +9,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
-from torch.distributions import Normal, Bernoulli, MultivariateNormal
-import numpy as np
 
 from ..const import EPSILON
 
@@ -34,6 +32,7 @@ class DPSOM(nn.Module):
         dropout: float = 0.5,
         prior_var: int = 1,
         prior: float = 0.5,
+        device: str = "cpu"
     ):
         """Initialization method for the DPSOM model object.
         Args:
@@ -52,14 +51,21 @@ class DPSOM(nn.Module):
             dropout (float): Dropout factor for the feed-forward layers of the VAE (default: 0.5).
             prior_var (float): Multiplier of the diagonal variance of the VAE multivariate gaussian prior (default: 1).
             prior (float): Weight of the regularization term of the ELBO (default: 0.5).
+            device (str): The device the model is running on (default: cpu).
         """
 
         super(DPSOM, self).__init__()
+        
+        self.device = device
+
         self.latent_dim = latent_dim
         self.som_dim = som_dim
         self.learning_rate = learning_rate
         self.decay_factor = decay_factor
+
+        # TODO: Not Implemented
         self.decay_steps = decay_steps
+
         self.input_length = input_length
         self.input_channels = input_channels
         self.alpha = alpha
@@ -67,7 +73,10 @@ class DPSOM(nn.Module):
         self.gamma = gamma
         self.theta = theta
         self.dropout = dropout
+
+        # TODO: Not Implemented
         self.prior_var = prior_var
+
         self.prior = prior
 
         # Initialize the SOM embeddings
@@ -111,6 +120,7 @@ class DPSOM(nn.Module):
             nn.BatchNorm1d(500),
             # First Layer
             nn.Linear(500, input_length * input_channels),
+            # NOTE: Differs from original DPSOM: Used LeakyReLU and sampling from Bernoulli distribution parametrized decoder output
             nn.Sigmoid(),
         )
 
@@ -140,10 +150,10 @@ class DPSOM(nn.Module):
         )
 
         # Get the indices of the neighbours
-        self._k_up = (k1_up * self.som_dim[0] + k_2).long()
-        self._k_down = (k1_down * self.som_dim[0] + k_2).long()
-        self._k_right = (k_1 * self.som_dim[0] + k2_right).long()
-        self._k_left = (k_1 * self.som_dim[0] + k2_left).long()
+        self._k_up = (k1_up * self.som_dim[0] + k_2).long().to(device)
+        self._k_down = (k1_down * self.som_dim[0] + k_2).long().to(device)
+        self._k_right = (k_1 * self.som_dim[0] + k2_right).long().to(device)
+        self._k_left = (k_1 * self.som_dim[0] + k2_left).long().to(device)
 
     def encode(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Encoder that returns parameters of latent distribution.
@@ -234,7 +244,8 @@ class DPSOM(nn.Module):
         x_hat = x_hat.view(-1, self.input_length * self.input_channels)
 
         # Reconstruction loss
-        recon_loss = F.binary_cross_entropy(x_hat, x, reduction="mean")
+        # NOTE: Differs from original DPSOM: Used log probability of the input given a bernoulli distribution
+        recon_loss = F.mse_loss(x_hat, x, reduction="mean")
 
         # KL divergence loss
         kl_div = (-0.5 * (1 + log_var - mean.pow(2) - log_var.exp()).sum(dim=1)).mean()
@@ -322,6 +333,7 @@ class DPSOM(nn.Module):
         neighbour_log = torch.log(neighbour_assignments + EPSILON).sum(dim=2)
 
         # multiply with center embedding assignment and sum all centroids
+        # NOTE: Differs from original DPSOM: Doesn't stops gradient
         som_loss = -(q * neighbour_log).sum(dim=1).mean()
 
         return som_loss
