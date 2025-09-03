@@ -186,6 +186,24 @@ class DPSOM(nn.Module):
 
         return self.decoder(z).view(-1, self.input_channels, self.input_length)
 
+    def centroid(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Get coordinates of the centroid the input is assigned to when encoded
+
+        Args:
+            x (torch.Tensor): Input tensor in original dimensions.
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
+                - Row coordinate.
+                - Collumn coordinate
+        """
+
+        z, _ = self.encode(x)
+        dist_flat = self.embedding_dist_flat(z)
+
+        k = dist_flat.argmin(dim=1)
+        return k // self.som_dim[0], k % self.som_dim[0]
+
     def sample(self, mean: torch.Tensor, log_var: torch.Tensor) -> torch.Tensor:
         """Reparameterization trick to sample from latent space."""
 
@@ -272,7 +290,7 @@ class DPSOM(nn.Module):
         x_hat: torch.Tensor,
         mean: torch.Tensor,
         log_var: torch.Tensor,
-        p: torch.Tensor
+        p: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the total loss for the DPSOM model.
 

@@ -224,8 +224,8 @@ def train_dpsom(
     model.to(device)
 
     # Create directories if they don't exist
-    os.makedirs(log_dir, exist_ok=True)
-    os.makedirs(model_dir, exist_ok=True)
+    log_dir.mkdir(exist_ok=True)
+    model_dir.mkdir(exist_ok=True)
 
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
