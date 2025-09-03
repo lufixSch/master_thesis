@@ -10,17 +10,193 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 from argparse import ArgumentParser
 
-from ..models.dpsom import DPSOM
+from ..models import DPSOM
 from ..data import eICURatschlabDatasetFlat
 from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
+
+
+def run_eval(
+    name: str,
+    epoch: int,
+    model: DPSOM,
+    val_loader: DataLoader,
+    batch_size: int,
+    device: str,
+    writer: SummaryWriter,
+):
+    """Evaluate model with validation data"""
+
+    # Validation phase
+    model.eval()
+    val_loss = 0.0
+    val_recon_loss = 0.0
+    val_kl_loss = 0.0
+    val_commit_loss = 0.0
+    val_som_loss = 0.0
+
+    with torch.no_grad():
+        # Compute target distribution
+        q_all = torch.Tensor().to(device)
+        for batch, _ in val_loader:
+            x = batch.to(device)
+            _, _, _, z = model(x)
+            q_all = torch.concat([q_all, model.embedding_soft_assignment(z)])
+
+        target_p = model.target_distribution(q_all)
+
+        # Evaluate Model
+        for i, (batch, _) in enumerate(val_loader):
+            x = batch.to(device)
+            x_hat, mean, log_var, _ = model(x)
+            loss, recon_loss, kl_loss, commit_loss, som_loss = model.dpsom_loss(
+                x, x_hat, mean, log_var, target_p[i * batch_size : (i + 1) * batch_size]
+            )
+
+            val_loss += loss.item()
+            val_recon_loss += recon_loss.item()
+            val_kl_loss += kl_loss.item()
+            val_commit_loss += commit_loss.item()
+            val_som_loss += som_loss.item()
+
+    # Calculate average validation losses
+    avg_val_loss = val_loss / len(val_loader)
+    avg_val_recon_loss = val_recon_loss / len(val_loader)
+    avg_val_kl_loss = val_kl_loss / len(val_loader)
+    avg_val_commit_loss = val_commit_loss / len(val_loader)
+    avg_val_som_loss = val_som_loss / len(val_loader)
+
+    writer.add_scalar(f"{name}/Total Loss", avg_val_loss, epoch)
+    writer.add_scalar(f"{name}/Reconstruction Loss", avg_val_recon_loss, epoch)
+    writer.add_scalar(f"{name}/KL Loss", avg_val_kl_loss, epoch)
+    writer.add_scalar(f"{name}/Commitment Loss", avg_val_commit_loss, epoch)
+    writer.add_scalar(f"{name}/SOM Loss", avg_val_som_loss, epoch)
+
+    print(f"Val Loss: {avg_val_loss:.4f}")
+
+
+def pretrain_vae(
+    model: DPSOM,
+    epochs: int,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    batch_size: int,
+    model_dir: Path,
+    device: str,
+    writer: SummaryWriter,
+) -> DPSOM:
+    """Pretrain VAE with ELBO loss"""
+
+    for epoch in range(epochs):
+        model.train()
+        train_loss = 0.0
+        train_recon_loss = 0.0
+        train_kl_loss = 0.0
+
+        pbar = tqdm(train_loader, desc=f"Pretrain Epoch {epoch + 1}/{epochs}")
+
+        for batch, _ in pbar:
+            x = batch.to(device)
+            x_hat, mean, log_var, _ = model(x)
+            loss, recon_loss, kl_loss = model.vae_loss(x, x_hat, mean, log_var)
+
+            model.optimizer.zero_grad()
+            loss.backward()
+            model.optimizer.step()
+            model.scheduler.step()
+
+            train_loss += loss.item()
+            train_recon_loss += recon_loss.item()
+            train_kl_loss += kl_loss.item()
+
+            pbar.set_postfix(loss=loss.item())
+
+        avg_train_loss = train_loss / len(train_loader)
+        avg_train_recon_loss = train_recon_loss / len(train_loader)
+        avg_train_kl_loss = train_kl_loss / len(train_loader)
+
+        writer.add_scalar("Pretrain/Total Loss", avg_train_loss, epoch)
+        writer.add_scalar("Pretrain/Reconstruction Loss", avg_train_recon_loss, epoch)
+        writer.add_scalar("Pretrain/KL Loss", avg_train_kl_loss, epoch)
+
+        print(f"Train Loss: {avg_train_loss:.4f}")
+
+        # Validation phase
+        run_eval("Pretrain (Val)", epoch, model, val_loader, batch_size, device, writer)
+        print("-" * 50)
+
+    model.save(
+        model_dir / "vae_pretrained.pth",
+    )
+
+    model.init_optimizer()
+    return model
+
+
+def initialize_som(
+    model: DPSOM,
+    epochs: int,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    batch_size: int,
+    model_dir: Path,
+    device: str,
+    writer: SummaryWriter,
+) -> DPSOM:
+    """Initialize SOM with standard clustering loss"""
+
+    for epoch in range(epochs):  # 5 epochs for SOM initialization
+        model.train()
+        train_loss = 0.0
+        train_commit_loss = 0.0
+        train_som_loss = 0.0
+
+        pbar = tqdm(train_loader, desc=f"SOM Init Epoch {epoch + 1}/{epochs}")
+
+        for batch, _ in pbar:
+            x = batch.to(device)
+            mean, log_var = model.encode(x)
+            loss, commit_loss, som_loss = model.som_loss(mean, log_var)
+
+            model.optimizer.zero_grad()
+            loss.backward()
+            model.optimizer.step()
+            model.scheduler.step()
+
+            train_loss += loss.item()
+            train_commit_loss += commit_loss.item()
+            train_som_loss += som_loss.item()
+
+            pbar.set_postfix(loss=loss.item())
+
+        avg_train_loss = train_loss / len(train_loader)
+        avg_train_commit_loss = train_commit_loss / len(train_loader)
+        avg_train_som_loss = train_som_loss / len(train_loader)
+
+        writer.add_scalar("SOM Init/Total Loss", avg_train_loss, epoch)
+        writer.add_scalar("SOM Init/Commitment Loss", avg_train_commit_loss, epoch)
+        writer.add_scalar("SOM Init/SOM Loss", avg_train_som_loss, epoch)
+
+        print(f"Train Loss: {avg_train_loss:.4f}")
+
+        # Validation phase
+        run_eval("SOM Init (Val)", epoch, model, val_loader, batch_size, device, writer)
+        print("-" * 50)
+
+    model.save(
+        model_dir / "som_pretrained.pth",
+    )
+
+    model.init_optimizer()
+    return model
 
 
 def train_dpsom(
     model: DPSOM,
     train_loader: DataLoader,
     val_loader: DataLoader,
+    batch_size: int = 128,
     som_epochs: int = 10,
-    vae_epochs: int = 30,
+    vae_epochs: int = 20,
     epochs: int = 100,
     log_dir: Path = LOG_DIR / "dpsom",
     model_dir: Path = MODEL_DIR / "dpsom",
@@ -55,72 +231,42 @@ def train_dpsom(
     writer = SummaryWriter(log_dir)
 
     # Phase 1: Pretrain VAE without clustering loss
-    print("Phase 1: Pretraining VAE without clustering loss")
-    for epoch in range(vae_epochs):
-        model.train()
-        train_loss = 0.0
-        train_recon_loss = 0.0
-        train_kl_loss = 0.0
-
-        pbar = tqdm(train_loader, desc=f"Pretrain Epoch {epoch + 1}/{vae_epochs}")
-
-        for batch, _ in pbar:
-            x = batch.to(device)
-            x_hat, mean, log_var, z = model(x)
-            loss, recon_loss, kl_loss = model.vae_loss(x, x_hat, mean, log_var)
-
-            model.optimizer.zero_grad()
-            loss.backward()
-            model.optimizer.step()
-
-            train_loss += loss.item()
-            train_recon_loss += recon_loss.item()
-            train_kl_loss += kl_loss.item()
-
-            pbar.set_postfix(loss=loss.item())
-
-        avg_train_loss = train_loss / len(train_loader)
-        avg_train_recon_loss = train_recon_loss / len(train_loader)
-        avg_train_kl_loss = train_kl_loss / len(train_loader)
-
-        writer.add_scalar("Pretrain/Total Loss", avg_train_loss, epoch)
-        writer.add_scalar("Pretrain/Reconstruction Loss", avg_train_recon_loss, epoch)
-        writer.add_scalar("Pretrain/KL Loss", avg_train_kl_loss, epoch)
+    if vae_epochs > 0:
+        print("Phase 1: Pretraining VAE without clustering loss")
+        model = pretrain_vae(
+            model,
+            vae_epochs,
+            train_loader,
+            val_loader,
+            batch_size,
+            model_dir,
+            device,
+            writer,
+        )
+    else:
+        print("Skipping Phase 1")
 
     # Phase 2: Initialize SOM using standard SOM loss
-    print("Phase 2: Initializing SOM using standard SOM loss")
-    for epoch in range(som_epochs):  # 5 epochs for SOM initialization
-        model.train()
-        train_loss = 0.0
-        train_commit_loss = 0.0
-        train_som_loss = 0.0
-
-        pbar = tqdm(train_loader, desc=f"SOM Init Epoch {epoch + 1}/{som_epochs}")
-
-        for batch, _ in pbar:
-            x = batch.to(device)
-            mean, log_var = model.encode(x)
-            loss, commit_loss, som_loss = model.som_loss(mean, log_var)
-
-            model.optimizer.zero_grad()
-            loss.backward()
-            model.optimizer.step()
-
-            train_loss += loss.item()
-            train_commit_loss += commit_loss.item()
-            train_som_loss += som_loss.item()
-
-            pbar.set_postfix(loss=loss.item())
-
-        avg_train_loss = train_loss / len(train_loader)
-        avg_train_commit_loss = train_commit_loss / len(train_loader)
-        avg_train_som_loss = train_som_loss / len(train_loader)
-
-        writer.add_scalar("SOM Init/Total Loss", avg_train_loss, epoch)
-        writer.add_scalar("SOM Init/Commitment Loss", avg_train_commit_loss, epoch)
-        writer.add_scalar("SOM Init/SOM Loss", avg_train_som_loss, epoch)
+    if som_epochs > 0:
+        print("Phase 2: Initializing SOM using standard SOM loss")
+        model = initialize_som(
+            model,
+            som_epochs,
+            train_loader,
+            val_loader,
+            batch_size,
+            model_dir,
+            device,
+            writer,
+        )
+    else:
+        print("Skipping Phase 2")
 
     # Phase 3: Joint training with full DPSOM loss
+    if epochs <= 0:
+        print("Skipping Phase 3")
+        return
+
     print("Phase 3: Joint training with full DPSOM loss")
     for epoch in range(epochs):
         model.train()
@@ -130,13 +276,27 @@ def train_dpsom(
         train_commit_loss = 0.0
         train_som_loss = 0.0
 
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{epochs} [Train]")
+        # Compute target distribution
+        pbar = tqdm(
+            train_loader, desc=f"Epoch {epoch + 1}/{epochs} [Target Distribution]"
+        )
+        q_all = torch.Tensor().to(device)
 
-        for batch, _ in pbar:
+        with torch.no_grad():
+            for batch, _ in pbar:
+                x = batch.to(device)
+                _, _, _, z = model(x)
+                q_all = torch.concat([q_all, model.embedding_soft_assignment(z)])
+
+        target_p = model.target_distribution(q_all)
+
+        # Train Model
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{epochs} [Train]")
+        for i, (batch, _) in enumerate(pbar):
             x = batch.to(device)
             x_hat, mean, log_var, _ = model(x)
             loss, recon_loss, kl_loss, commit_loss, som_loss = model.dpsom_loss(
-                x, x_hat, mean, log_var
+                x, x_hat, mean, log_var, target_p[i * batch_size : (i + 1) * batch_size]
             )
 
             model.optimizer.zero_grad()
@@ -159,35 +319,6 @@ def train_dpsom(
         avg_train_commit_loss = train_commit_loss / len(train_loader)
         avg_train_som_loss = train_som_loss / len(train_loader)
 
-        # Validation phase
-        model.eval()
-        val_loss = 0.0
-        val_recon_loss = 0.0
-        val_kl_loss = 0.0
-        val_commit_loss = 0.0
-        val_som_loss = 0.0
-
-        with torch.no_grad():
-            for batch, _ in val_loader:
-                x = batch.to(device)
-                x_hat, mean, log_var, _ = model(x)
-                loss, recon_loss, kl_loss, commit_loss, som_loss = model.dpsom_loss(
-                    x, x_hat, mean, log_var
-                )
-
-                val_loss += loss.item()
-                val_recon_loss += recon_loss.item()
-                val_kl_loss += kl_loss.item()
-                val_commit_loss += commit_loss.item()
-                val_som_loss += som_loss.item()
-
-        # Calculate average validation losses
-        avg_val_loss = val_loss / len(val_loader)
-        avg_val_recon_loss = val_recon_loss / len(val_loader)
-        avg_val_kl_loss = val_kl_loss / len(val_loader)
-        avg_val_commit_loss = val_commit_loss / len(val_loader)
-        avg_val_som_loss = val_som_loss / len(val_loader)
-
         # Log metrics to TensorBoard
         writer.add_scalar("Train/Total Loss", avg_train_loss, epoch)
         writer.add_scalar("Train/Reconstruction Loss", avg_train_recon_loss, epoch)
@@ -195,27 +326,17 @@ def train_dpsom(
         writer.add_scalar("Train/Commitment Loss", avg_train_commit_loss, epoch)
         writer.add_scalar("Train/SOM Loss", avg_train_som_loss, epoch)
 
-        writer.add_scalar("Val/Total Loss", avg_val_loss, epoch)
-        writer.add_scalar("Val/Reconstruction Loss", avg_val_recon_loss, epoch)
-        writer.add_scalar("Val/KL Loss", avg_val_kl_loss, epoch)
-        writer.add_scalar("Val/Commitment Loss", avg_val_commit_loss, epoch)
-        writer.add_scalar("Val/SOM Loss", avg_val_som_loss, epoch)
+        print(f"Train Loss: {avg_train_loss:.4f}")
+
+        # Validation phase
+        run_eval("Val", epoch, model, val_loader, batch_size, device, writer)
+
+        print("-" * 50)
 
         # Save model checkpoint
-        torch.save(
-            {
-                "epoch": epoch,
-                "model_state_dict": model.state_dict(),
-                "optimizer_state_dict": model.optimizer.state_dict(),
-                "loss": avg_train_loss,
-            },
+        model.save(
             model_dir / f"dpsom_epoch_{epoch}.pth",
         )
-
-        print(f"Epoch {epoch + 1}/{epochs}")
-        print(f"Train Loss: {avg_train_loss:.4f}")
-        print(f"Val Loss: {avg_val_loss:.4f}")
-        print("-" * 50)
 
 
 def main():
@@ -237,6 +358,18 @@ def main():
         default=torch.accelerator.current_accelerator(),
         help="Device to use for model training (usually cpu or cuda)",
     )
+    parser.add_argument(
+        "-c",
+        "--checkpoint",
+        type=str,
+        help="Checkpoint from which to initialize the model",
+    )
+
+    parser.add_argument("--skip-vae", action="store_true", help="Skip VAE pretraining")
+    parser.add_argument(
+        "--skip-som", action="store_true", help="Skip SOM initialization"
+    )
+    parser.add_argument("--skip", action="store_true", help="Skip joint training")
 
     parser.add_argument("--latent-dim", type=int, default=100, help="Latent dimension")
     parser.add_argument(
@@ -248,7 +381,7 @@ def main():
     parser.add_argument(
         "--vae-epochs",
         type=int,
-        default=30,
+        default=20,
         help="Number of epochs for VAE pretraining",
     )
     parser.add_argument(
@@ -258,18 +391,14 @@ def main():
         help="Number of epochs for SOM initialization",
     )
     parser.add_argument(
-        "--batch-size", type=int, default=128, help="Batch size for training"
+        "--batch-size", type=int, default=300, help="Batch size for training"
     )
 
     parser.add_argument(
-        "--beta", type=float, default=20, help="Wheight for soft SOM loss"
+        "--beta", type=float, default=0.25, help="Wheight for soft SOM loss"
     )
-    parser.add_argument(
-        "--gamma", type=float, default=20, help="Wheight for CAH loss"
-    )
-    parser.add_argument(
-        "--theta", type=float, default=1, help="Wheight for VAE loss"
-    )
+    parser.add_argument("--gamma", type=float, default=20, help="Wheight for CAH loss")
+    parser.add_argument("--theta", type=float, default=1, help="Wheight for VAE loss")
 
     args = parser.parse_args()
 
@@ -283,17 +412,20 @@ def main():
 
     x = data[0][0]
 
-    # Initialize model with specified parameters
-    model = DPSOM(
-        latent_dim=args.latent_dim,
-        som_dim=(args.som_dim, args.som_dim),
-        input_channels=1,
-        input_length=x.shape[0],
-        beta=args.beta,
-        gamma=args.gamma,
-        theta=args.theta,
-        device=args.device
-    )
+    if args.checkpoint:
+        model = DPSOM.load(Path(args.checkpoint))
+    else:
+        # Initialize model with specified parameters
+        model = DPSOM(
+            latent_dim=args.latent_dim,
+            som_dim=(args.som_dim, args.som_dim),
+            input_channels=1,
+            input_length=x.shape[0],
+            beta=args.beta,
+            gamma=args.gamma,
+            theta=args.theta,
+            device=args.device,
+        )
 
     # Start training
     print(f"Starting Training on device: {args.device}")
@@ -301,9 +433,10 @@ def main():
         model,
         train_loader,
         val_loader,
-        args.som_epochs,
-        args.vae_epochs,
-        args.epochs,
+        args.batch_size,
+        0 if args.skip_som else args.som_epochs,
+        0 if args.skip_vae else args.vae_epochs,
+        0 if args.skip else args.epochs,
         log_dir=LOG_DIR / args.name,
         model_dir=args.model_dir / args.name,
         device=args.device,

@@ -4,7 +4,8 @@ Reproduction of DPSOM from [T-DPSOM - An Interpretable Clustering Method for Uns
 Original Code: https://github.com/ratschlab/dpsom
 """
 
-from typing import Tuple
+from pathlib import Path
+from typing import Self, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -32,7 +33,7 @@ class DPSOM(nn.Module):
         dropout: float = 0.5,
         prior_var: int = 1,
         prior: float = 0.5,
-        device: str = "cpu"
+        device: str = "cpu",
     ):
         """Initialization method for the DPSOM model object.
         Args:
@@ -55,7 +56,7 @@ class DPSOM(nn.Module):
         """
 
         super(DPSOM, self).__init__()
-        
+
         self.device = device
 
         self.latent_dim = latent_dim
@@ -125,8 +126,7 @@ class DPSOM(nn.Module):
         )
 
         # Optimizer and learning rate scheduler
-        self.optimizer = optim.Adam(self.parameters(), lr=learning_rate)
-        self.scheduler = optim.lr_scheduler.ExponentialLR(self.optimizer, decay_factor)
+        self.init_optimizer()
 
         k = torch.arange(0, self.som_dim[0] * self.som_dim[1])
 
@@ -154,6 +154,14 @@ class DPSOM(nn.Module):
         self._k_down = (k1_down * self.som_dim[0] + k_2).long().to(device)
         self._k_right = (k_1 * self.som_dim[0] + k2_right).long().to(device)
         self._k_left = (k_1 * self.som_dim[0] + k2_left).long().to(device)
+
+    def init_optimizer(self):
+        """Uses the hyperparameters given during model creation to (re-)initialize optimizer and scheduler"""
+
+        self.optimizer = optim.Adam(self.parameters(), lr=self.learning_rate)
+        self.scheduler = optim.lr_scheduler.StepLR(
+            self.optimizer, step_size=self.decay_steps, gamma=self.decay_factor
+        )
 
     def encode(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Encoder that returns parameters of latent distribution.
@@ -192,7 +200,7 @@ class DPSOM(nn.Module):
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - Reconstructed input tensor (flat).
+                - Reconstructed input tensor.
                 - Latent mean tensor.
                 - Latent log variance tensor.
                 - Sampled latent space tensor.
@@ -216,6 +224,12 @@ class DPSOM(nn.Module):
 
         q = 1.0 / (1.0 + dist_flat / self.alpha) ** ((self.alpha + 1.0) / 2.0)
         return q / q.sum(dim=1, keepdim=True)
+
+    def target_distribution(self, q: torch.Tensor) -> torch.Tensor:
+        """Compute target T-Distribution"""
+
+        p = q**2 / (q.sum(dim=0) + EPSILON)
+        return p / p.sum(dim=1, keepdim=True)
 
     def vae_loss(
         self,
@@ -258,6 +272,7 @@ class DPSOM(nn.Module):
         x_hat: torch.Tensor,
         mean: torch.Tensor,
         log_var: torch.Tensor,
+        p: torch.Tensor
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the total loss for the DPSOM model.
 
@@ -266,6 +281,7 @@ class DPSOM(nn.Module):
             x_hat (torch.Tensor): Reconstructed input tensor.
             mean (torch.Tensor): Latent mean tensor.
             log_var (torch.Tensor): Latent log variance tensor.
+            p (torch.Tensor): Target distribution
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
@@ -290,10 +306,6 @@ class DPSOM(nn.Module):
         q_ng = self.embedding_soft_assignment(
             z.detach()
         )  # Detach so that PSOM loss doesn't influence encoder
-
-        # Target distribution
-        p = q**2 / (q.sum(dim=0) + EPSILON)
-        p = p / p.sum(dim=1, keepdim=True)
 
         # Commitment loss
         commit_loss = (p * torch.log(p / (q + EPSILON))).sum(dim=1).mean()
@@ -333,8 +345,7 @@ class DPSOM(nn.Module):
         neighbour_log = torch.log(neighbour_assignments + EPSILON).sum(dim=2)
 
         # multiply with center embedding assignment and sum all centroids
-        # NOTE: Differs from original DPSOM: Doesn't stops gradient
-        som_loss = -(q * neighbour_log).sum(dim=1).mean()
+        som_loss = -(q.detach() * neighbour_log).sum(dim=1).mean()
 
         return som_loss
 
@@ -380,3 +391,39 @@ class DPSOM(nn.Module):
         som_loss = torch.stack([dist_up, dist_down, dist_left, dist_right]).mean()
 
         return commit_loss + som_loss, commit_loss, som_loss
+
+    def save(self, path: Path):
+        """Save model to the given path"""
+
+        torch.save(
+            {
+                "state_dict": self.state_dict(),
+                "hyperparameters": {
+                    "latent_dim": self.latent_dim,
+                    "som_dim": self.som_dim,
+                    "learning_rate": self.learning_rate,
+                    "decay_factor": self.decay_factor,
+                    "decay_steps": self.decay_steps,
+                    "input_length": self.input_length,
+                    "input_channels": self.input_channels,
+                    "alpha": self.alpha,
+                    "beta": self.beta,
+                    "gamma": self.gamma,
+                    "theta": self.theta,
+                    "dropout": self.dropout,
+                    "prior_var": self.prior_var,
+                    "prior": self.prior,
+                },
+            },
+            path,
+        )
+
+    @classmethod
+    def load(cls, path: Path, device: str = "cpu") -> Self:
+        """Load model checkpoint from file"""
+
+        ckp = torch.load(path)
+        model = cls(**ckp["hyperparameters"], device=device)
+        model.load_state_dict(ckp["state_dict"])
+
+        return model
