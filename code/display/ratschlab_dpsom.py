@@ -8,7 +8,14 @@ import matplotlib.pyplot as plt
 
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import DPSOM
-from .som import plot_som_usage
+from .som import plot_som_usage, plot_som
+
+
+def save_fig(dir: Path):
+    """Save figure (and log save directory)"""
+
+    plt.savefig(dir)
+    print(f"Saved figure: {dir}")
 
 
 def display_som(
@@ -17,13 +24,20 @@ def display_som(
     """Display different SOM metrics"""
 
     input_flat = input.reshape(input.shape[0] * input.shape[1], -1)
-    labels_flat = input.reshape(input.shape[0] * input.shape[1], -1)
+    labels_flat = labels.reshape(input.shape[0] * input.shape[1], -1)
 
     rows, cols = model.centroid(input_flat)
     centroids = np.stack([rows, cols], axis=1)
 
     plot_som_usage(centroids, dim=model.som_dim)
-    plt.savefig(save_dir / "som_usage.pdf")
+    save_fig(save_dir / "som_usage.pdf")
+    plt.clf()
+    
+    full_score_24 = labels_flat.numpy()[:, 3]
+    print(f"Average 'full_score_24': {full_score_24.mean()}")
+    plot_som(centroids, full_score_24, dim=model.som_dim)
+    save_fig(save_dir / "som_full_score_24.pdf")
+    plt.clf()
 
 
 def main():
@@ -60,8 +74,10 @@ def main():
     save_dir = Path(args.plots) / args.name
     save_dir.mkdir(parents=True, exist_ok=True)
 
+    print("Loading Model...")
     model = DPSOM.load(Path(args.model), args.device).eval()
 
+    print("Loading Data...")
     data = h5py.File(Path(args.data), mode="r")
 
     input = torch.Tensor(np.array(data["x"]))

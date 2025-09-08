@@ -21,7 +21,7 @@ def plot_som(centroids: ndarray, labels: ndarray, dim: tuple[int, int]):
 
     grid = np.divide(grid, cnt)
 
-    plt.imshow(grid, cmap="viridis", origin="lower")
+    plt.imshow(grid, cmap="viridis", origin="lower", vmin=np.min(labels), vmax=np.max(labels))
     plt.colorbar()
     plt.title("SOM Grid")
     plt.xlabel("X")

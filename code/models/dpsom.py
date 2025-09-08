@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Self, Tuple
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
+import torch.distributions as D
 import torch.optim as optim
+
 
 from ..const import EPSILON
 
@@ -27,11 +28,10 @@ class DPSOM(nn.Module):
         input_length: int = 28,
         input_channels: int = 1,
         alpha: float = 10.0,
-        beta: float = 20.0,
+        beta: float = 0.25,
         gamma: float = 20.0,
         theta: float = 1.0,
         dropout: float = 0.5,
-        prior_var: int = 1,
         prior: float = 0.5,
         device: str = "cpu",
     ):
@@ -50,7 +50,6 @@ class DPSOM(nn.Module):
             gamma (float): Weight for the KL term of the PSOM clustering loss (default: 20).
             theta (float): Weight for the VAE loss (default: 1).
             dropout (float): Dropout factor for the feed-forward layers of the VAE (default: 0.5).
-            prior_var (float): Multiplier of the diagonal variance of the VAE multivariate gaussian prior (default: 1).
             prior (float): Weight of the regularization term of the ELBO (default: 0.5).
             device (str): The device the model is running on (default: cpu).
         """
@@ -63,8 +62,6 @@ class DPSOM(nn.Module):
         self.som_dim = som_dim
         self.learning_rate = learning_rate
         self.decay_factor = decay_factor
-
-        # TODO: Not Implemented
         self.decay_steps = decay_steps
 
         self.input_length = input_length
@@ -74,9 +71,6 @@ class DPSOM(nn.Module):
         self.gamma = gamma
         self.theta = theta
         self.dropout = dropout
-
-        # TODO: Not Implemented
-        self.prior_var = prior_var
 
         self.prior = prior
 
@@ -119,10 +113,13 @@ class DPSOM(nn.Module):
             nn.Linear(500, 500),
             nn.LeakyReLU(),
             nn.BatchNorm1d(500),
-            # First Layer
+        )
+
+        self.decoder_mean = nn.Sequential(
             nn.Linear(500, input_length * input_channels),
-            # NOTE: Differs from original DPSOM: Used LeakyReLU and sampling from Bernoulli distribution parametrized decoder output
-            nn.Sigmoid(),
+        )
+        self.decoder_std = nn.Sequential(
+            nn.Linear(500, input_length * input_channels), nn.Softplus()
         )
 
         # Optimizer and learning rate scheduler
@@ -181,10 +178,18 @@ class DPSOM(nn.Module):
         mean, log_var = self.latent_mean(h), self.latent_logvar(h)
         return mean, log_var
 
-    def decode(self, z: torch.Tensor) -> torch.Tensor:
-        """Decoder that reconstructs input from latent space."""
+    def decode(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
 
-        return self.decoder(z).view(-1, self.input_channels, self.input_length)
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
+                - Distribution mean.
+                - Distribution standard deviation.
+        """
+
+        h = self.decoder(z)
+        mean, std = self.decoder_mean(h), self.decoder_std(h)
+        return mean, std
 
     def centroid(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Get coordinates of the centroid the input is assigned to when encoded
@@ -213,20 +218,24 @@ class DPSOM(nn.Module):
 
     def forward(
         self, x: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Forward pass through the VAE (For training)
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - Reconstructed input tensor.
+                - Reconstructed input mean tensor.
+                - Reconstructed input standard deviation tensor.
                 - Latent mean tensor.
                 - Latent log variance tensor.
                 - Sampled latent space tensor.
         """
 
-        mean, log_var = self.encode(x)
-        z = self.sample(mean, log_var)
-        return self.decode(z), mean, log_var, z
+        z_mean, z_log_var = self.encode(x)
+        z = self.sample(z_mean, z_log_var)
+
+        x_hat_mean, x_hat_std = self.decode(z)
+
+        return x_hat_mean, x_hat_std, z_mean, z_log_var, z
 
     def embedding_dist_flat(self, z: torch.Tensor) -> torch.Tensor:
         """Calculate the distance between the centroids and a latent embedding"""
@@ -252,18 +261,19 @@ class DPSOM(nn.Module):
     def vae_loss(
         self,
         x: torch.Tensor,
-        x_hat: torch.Tensor,
-        mean: torch.Tensor,
-        log_var: torch.Tensor,
+        x_hat_mean: torch.Tensor,
+        x_hat_std: torch.Tensor,
+        z_mean: torch.Tensor,
+        z_log_var: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
             x (torch.Tensor): Input tensor in original dimensions.
-            x_hat (torch.Tensor): Reconstructed input tensor.
-            mean (torch.Tensor): Latent mean tensor.
-            log_var (torch.Tensor): Latent log variance tensor.
-            z (torch.Tensor): Sampled latent space tensor.
+            x_hat_mean (torch.Tensor): Reconstructed input mean tensor.
+            x_hat_log_var (torch.Tensor): Reconstructed input standard deviation tensor.
+            z_mean (torch.Tensor): Latent mean tensor.
+            z_log_var (torch.Tensor): Latent log variance tensor.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
@@ -273,32 +283,35 @@ class DPSOM(nn.Module):
         """
 
         x = x.view(-1, self.input_length * self.input_channels)
-        x_hat = x_hat.view(-1, self.input_length * self.input_channels)
 
         # Reconstruction loss
-        # NOTE: Differs from original DPSOM: Used log probability of the input given a bernoulli distribution
-        recon_loss = F.mse_loss(x_hat, x, reduction="mean")
+        dist = D.Independent(D.Normal(x_hat_mean, x_hat_std), 1)
+        log_lh_loss = -torch.mean(dist.log_prob(x))
 
         # KL divergence loss
-        kl_div = (-0.5 * (1 + log_var - mean.pow(2) - log_var.exp()).sum(dim=1)).mean()
+        kl_div = (
+            -0.5 * (1 + z_log_var - z_mean.pow(2) - z_log_var.exp()).sum(dim=1)
+        ).mean()
 
-        return recon_loss + self.prior * kl_div, recon_loss, kl_div
+        return log_lh_loss + self.prior * kl_div, log_lh_loss, kl_div
 
     def dpsom_loss(
         self,
         x: torch.Tensor,
-        x_hat: torch.Tensor,
-        mean: torch.Tensor,
-        log_var: torch.Tensor,
+        x_hat_mean: torch.Tensor,
+        x_hat_std: torch.Tensor,
+        z_mean: torch.Tensor,
+        z_log_var: torch.Tensor,
         p: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the total loss for the DPSOM model.
 
         Args:
             x (torch.Tensor): Input tensor in original dimensions.
-            x_hat (torch.Tensor): Reconstructed input tensor.
-            mean (torch.Tensor): Latent mean tensor.
-            log_var (torch.Tensor): Latent log variance tensor.
+            x_hat_mean (torch.Tensor): Reconstructed input mean tensor.
+            x_hat_std (torch.Tensor): Reconstructed input standard deviation tensor.
+            z_mean (torch.Tensor): Latent mean tensor.
+            z_log_var (torch.Tensor): Latent log variance tensor.
             p (torch.Tensor): Target distribution
 
         Returns:
@@ -311,13 +324,14 @@ class DPSOM(nn.Module):
         """
 
         x = x.view(-1, self.input_length * self.input_channels)
-        x_hat = x_hat.view(-1, self.input_length * self.input_channels)
 
         # Sample latent embedding
-        z = self.sample(mean, log_var)
+        z = self.sample(z_mean, z_log_var)
 
         # Compute VAE Loss
-        vae_loss, recon_loss, kl_div = self.vae_loss(x, x_hat, mean, log_var)
+        vae_loss, recon_loss, kl_div = self.vae_loss(
+            x, x_hat_mean, x_hat_std, z_mean, z_log_var
+        )
 
         # Compute SOM Loss
         q = self.embedding_soft_assignment(z)
@@ -429,7 +443,6 @@ class DPSOM(nn.Module):
                     "gamma": self.gamma,
                     "theta": self.theta,
                     "dropout": self.dropout,
-                    "prior_var": self.prior_var,
                     "prior": self.prior,
                 },
             },

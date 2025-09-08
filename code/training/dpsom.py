@@ -2,7 +2,6 @@
 Training script for DPSOM model
 """
 
-import os
 from pathlib import Path
 import torch
 from torch.utils.data import DataLoader, random_split
@@ -39,7 +38,7 @@ def run_eval(
         q_all = torch.Tensor().to(device)
         for batch, _ in val_loader:
             x = batch.to(device)
-            _, _, _, z = model(x)
+            _, _, _, _, z = model(x)
             q_all = torch.concat([q_all, model.embedding_soft_assignment(z)])
 
         target_p = model.target_distribution(q_all)
@@ -47,9 +46,14 @@ def run_eval(
         # Evaluate Model
         for i, (batch, _) in enumerate(val_loader):
             x = batch.to(device)
-            x_hat, mean, log_var, _ = model(x)
+            x_hat_mean, x_hat_log_var, z_mean, z_log_var, _ = model(x)
             loss, recon_loss, kl_loss, commit_loss, som_loss = model.dpsom_loss(
-                x, x_hat, mean, log_var, target_p[i * batch_size : (i + 1) * batch_size]
+                x,
+                x_hat_mean,
+                x_hat_log_var,
+                z_mean,
+                z_log_var,
+                target_p[i * batch_size : (i + 1) * batch_size],
             )
 
             val_loss += loss.item()
@@ -94,12 +98,31 @@ def pretrain_vae(
 
         pbar = tqdm(train_loader, desc=f"Pretrain Epoch {epoch + 1}/{epochs}")
 
-        for batch, _ in pbar:
+        for i, (batch, _) in enumerate(pbar):
             x = batch.to(device)
-            x_hat, mean, log_var, _ = model(x)
-            loss, recon_loss, kl_loss = model.vae_loss(x, x_hat, mean, log_var)
+            x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
+
+            writer.add_scalar("Values/X Hat Log Var", x_hat_log_var.mean(), (epoch + 1) * i)
+            writer.add_scalar("Values/Z Log Var", z_log_var.mean(), (epoch + 1) * i)
+
+            print(
+                f"X: {torch.isnan(x).any()}, X Mean: {torch.isnan(x_hat_mean).any()}, X Log Var: {torch.isnan(x_hat_log_var).any()}"
+            )
+            print(
+                f"Z: {torch.isnan(z).any()}, Z Mean: {torch.isnan(z_mean).any()}, Z Log Var: {torch.isnan(z_log_var).any()}"
+            )
+
+            loss, recon_loss, kl_loss = model.vae_loss(
+                x, x_hat_mean, x_hat_log_var, z_mean, z_log_var
+            )
+
+            print(f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}")
+            if loss.isinf().any():
+                print("WARNING: skipping batch becaus of inf loss")
+                continue
 
             model.optimizer.zero_grad()
+
             loss.backward()
             model.optimizer.step()
             model.scheduler.step()
@@ -114,9 +137,11 @@ def pretrain_vae(
         avg_train_recon_loss = train_recon_loss / len(train_loader)
         avg_train_kl_loss = train_kl_loss / len(train_loader)
 
-        writer.add_scalar("Pretrain/Total Loss", avg_train_loss, epoch)
-        writer.add_scalar("Pretrain/Reconstruction Loss", avg_train_recon_loss, epoch)
-        writer.add_scalar("Pretrain/KL Loss", avg_train_kl_loss, epoch)
+        writer.add_scalar("Pretrain/Total Loss", avg_train_loss, epoch + 1)
+        writer.add_scalar(
+            "Pretrain/Reconstruction Loss", avg_train_recon_loss, epoch + 1
+        )
+        writer.add_scalar("Pretrain/KL Loss", avg_train_kl_loss, epoch + 1)
 
         print(f"Train Loss: {avg_train_loss:.4f}")
 
@@ -285,7 +310,7 @@ def train_dpsom(
         with torch.no_grad():
             for batch, _ in pbar:
                 x = batch.to(device)
-                _, _, _, z = model(x)
+                _, _, _, _, z = model(x)
                 q_all = torch.concat([q_all, model.embedding_soft_assignment(z)])
 
         target_p = model.target_distribution(q_all)
@@ -294,12 +319,22 @@ def train_dpsom(
         pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{epochs} [Train]")
         for i, (batch, _) in enumerate(pbar):
             x = batch.to(device)
-            x_hat, mean, log_var, _ = model(x)
+            x_hat_mean, x_hat_log_var, z_mean, z_log_var, _ = model(x)
             loss, recon_loss, kl_loss, commit_loss, som_loss = model.dpsom_loss(
-                x, x_hat, mean, log_var, target_p[i * batch_size : (i + 1) * batch_size]
+                x,
+                x_hat_mean,
+                x_hat_log_var,
+                z_mean,
+                z_log_var,
+                target_p[i * batch_size : (i + 1) * batch_size],
             )
 
             model.optimizer.zero_grad()
+
+            if loss.isinf().any():
+                print("WARNING: skipping batch becaus of inf loss")
+                continue
+
             loss.backward()
             model.optimizer.step()
             model.scheduler.step()
@@ -399,6 +434,25 @@ def main():
     )
     parser.add_argument("--gamma", type=float, default=20, help="Wheight for CAH loss")
     parser.add_argument("--theta", type=float, default=1, help="Wheight for VAE loss")
+    parser.add_argument(
+        "--prior",
+        type=float,
+        default=0.5,
+        help="Weight of the regularization term of the ELBO",
+    )
+
+    parser.add_argument(
+        "--dropout",
+        type=float,
+        default=0.5,
+        help="Dropout factor for the feed-forward layers of the VAE",
+    )
+    parser.add_argument(
+        "--learning-rate",
+        type=float,
+        default=1e-4,
+        help="The learning rate for the optimization",
+    )
 
     args = parser.parse_args()
 
@@ -419,11 +473,14 @@ def main():
         model = DPSOM(
             latent_dim=args.latent_dim,
             som_dim=(args.som_dim, args.som_dim),
+            learning_rate=args.learning_rate,
             input_channels=1,
             input_length=x.shape[0],
             beta=args.beta,
             gamma=args.gamma,
             theta=args.theta,
+            dropout=args.dropout,
+            prior=args.prior,
             device=args.device,
         )
 
