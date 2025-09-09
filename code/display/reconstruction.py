@@ -1,0 +1,60 @@
+import typing
+from matplotlib.axes import Axes
+import matplotlib.pyplot as plt
+import numpy as np
+
+
+def plot_reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
+    """Plot reconstruction error between original and reconstructed data using box plots.
+
+    Args:
+        original (np.ndarray): Original input data.
+        reconstructed (np.ndarray): Reconstructed data from the model.
+    """
+
+    # Calculate the error and average over features
+    error = np.mean(np.abs(original - reconstructed), axis=1)
+
+    # Create box plot of reconstruction error for each dimension
+    plt.boxplot(error.T, showfliers=False)
+    plt.title("Reconstruction Error")
+    plt.xlabel("Mean Error over all Features")
+    plt.ylabel("")
+    plt.grid(True)
+    plt.tight_layout()
+
+
+def plot_reconstructions(original: np.ndarray, reconstructed: np.ndarray):
+    """Plot original and reconstructed sequences for each feature in subplots.
+
+    Args:
+        original (np.ndarray): Original input data.
+        reconstructed (np.ndarray): Reconstructed data from the model.
+    """
+    n_features = original.shape[1]
+
+    # Create subplots - 1 row per feature
+    fig, axes = plt.subplots(n_features, 1, figsize=(12, 4 * n_features))
+
+    if n_features == 1:
+        axes = [axes]  # Handle single feature case
+
+    axes = typing.cast(list[Axes], axes)  # Cast type for improved linting
+
+    for i, axis in enumerate(axes):
+        # Plot original and reconstructed sequences for this feature
+        axis.plot(original[:, i], label="Original", alpha=0.7)
+        axis.plot(reconstructed[:, i], label="Reconstructed", alpha=0.7)
+        axis.set_ylim(-0.1, 1.1)
+        axis.set_title(f"Feature {i + 1}")
+        axis.set_xlabel("Time Step")
+        axis.set_ylabel("Value")
+        axis.legend()
+        axis.grid(True)
+
+    # Add global legend
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper right")
+
+    plt.tight_layout()
+    plt.subplots_adjust(right=0.85)  # Make space for legend

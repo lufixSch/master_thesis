@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import DPSOM
 from .som import plot_som_usage, plot_som
+from .reconstruction import plot_reconstruction_error, plot_reconstructions
 
 
 def save_fig(dir: Path):
@@ -32,11 +33,32 @@ def display_som(
     plot_som_usage(centroids, dim=model.som_dim)
     save_fig(save_dir / "som_usage.pdf")
     plt.clf()
-    
+
     full_score_24 = labels_flat.numpy()[:, 3]
     print(f"Average 'full_score_24': {full_score_24.mean()}")
     plot_som(centroids, full_score_24, dim=model.som_dim)
     save_fig(save_dir / "som_full_score_24.pdf")
+    plt.clf()
+
+
+def display_vae(save_dir: Path, model: DPSOM, input: torch.Tensor):
+    """Display different VAE metrics"""
+
+    input_flat = input.reshape(input.shape[0] * input.shape[1], -1)
+    z, _ = model.encode(input_flat)
+    x_hat_flat, _ = model.decode(z)
+
+    plot_reconstruction_error(input_flat.numpy(), x_hat_flat.numpy())
+    save_fig(save_dir / "reconstruction_error.pdf")
+    plt.clf()
+
+
+    # Choose a random row from input and x_hat for reconstruction plot
+    idx = np.random.randint(0, input.shape[0])
+
+    x_hat = x_hat_flat.reshape(input.shape)
+    plot_reconstructions(input.numpy()[idx], x_hat.numpy()[idx])
+    save_fig(save_dir / "reconstructions.pdf")
     plt.clf()
 
 
@@ -85,3 +107,4 @@ def main():
 
     with torch.no_grad():
         display_som(save_dir, model, input, labels)
+        display_vae(save_dir, model, input) # Reduce data to improve performance
