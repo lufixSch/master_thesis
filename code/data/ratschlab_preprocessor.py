@@ -199,18 +199,16 @@ def run_label_one_batch(
 
 
 def parmap_batch_generator(
-    data_total: list[str], endpoints_total: list[str], max_n_step: int
+    data_total: list[str], endpoints_total: list[str], max_n_step: int, n_cpu: int
 ):
     time_series_all = []
     time_series_endpoint_all = []
 
-    data_frame = pd.concat([pd.read_hdf(p) for p in data_total]).fillna(0)
-    data_frame_endpoint = pd.concat([pd.read_hdf(p) for p in endpoints_total]).fillna(0)
+    data_frame: pd.DataFrame = pd.concat([pd.read_hdf(p) for p in data_total]).fillna(0)
+    data_frame_endpoint: pd.DataFrame = pd.concat([pd.read_hdf(p) for p in endpoints_total]).fillna(0)
 
-    mins_dynamic = data_frame.min(numeric_only=True)
-    scales_dynamic = data_frame.max(numeric_only=True) - data_frame.min(
-        numeric_only=True
-    )
+    mins_dynamic = data_frame.quantile(0.05)
+    scales_dynamic = data_frame.quantile(0.95) - mins_dynamic
 
     assert not data_frame.isnull().values.any(), "No NaNs allowed"
     assert not data_frame_endpoint.isnull().values.any(), "No NaNs allowed"
@@ -224,6 +222,7 @@ def parmap_batch_generator(
         max_n_step,
         mins_dynamic,
         scales_dynamic,
+        pm_processes=n_cpu
     )
 
     for a in range(len(temp)):
@@ -563,7 +562,7 @@ def main():
     data_total = glob(str(time_grid / "batch_*.h5"))
     endpoints_total = glob(str(labels / "batch_*.h5"))
 
-    data, labels = parmap_batch_generator(data_total, endpoints_total, max_n_step=72)
+    data, labels = parmap_batch_generator(data_total, endpoints_total, max_n_step=72, n_cpu=args.n_cpu)
     labels = np.array(labels)
     data = np.array(data)
     hf = h5py.File(out_dir / "eICU_data.h5", "w")
