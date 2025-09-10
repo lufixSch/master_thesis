@@ -11,12 +11,13 @@ import torch.nn as nn
 import torch.distributions as D
 import torch.optim as optim
 
-
 from ..const import EPSILON
 
 
 class DPSOM(nn.Module):
     """DPSOM Model"""
+
+    _epochs = 0
 
     def __init__(
         self,
@@ -33,6 +34,8 @@ class DPSOM(nn.Module):
         theta: float = 1.0,
         dropout: float = 0.5,
         prior: float = 0.5,
+        prior_anneal_time: int = 200,
+        prior_anneal_warmup: int = 10,
         device: str = "cpu",
     ):
         """Initialization method for the DPSOM model object.
@@ -51,6 +54,8 @@ class DPSOM(nn.Module):
             theta (float): Weight for the VAE loss (default: 1).
             dropout (float): Dropout factor for the feed-forward layers of the VAE (default: 0.5).
             prior (float): Weight of the regularization term of the ELBO (default: 0.5).
+            prior_anneal_time (int): Factor to increase `prior` during training (default: 200).
+            prior_anneal_warmup (int): Number of epochs to wait before changing `prior` (default: 10).
             device (str): The device the model is running on (default: cpu).
         """
 
@@ -73,6 +78,14 @@ class DPSOM(nn.Module):
         self.dropout = dropout
 
         self.prior = prior
+        self.prior_anneal_time = prior_anneal_time
+        self.prior_anneal_warmup = prior_anneal_warmup
+
+        self._initial_factors = {"prior": prior}
+        """Saves initial values for loss factors in case the training state gets reset.
+
+        See `step(reset=True)`
+        """
 
         # Initialize the SOM embeddings
         self.embeddings = nn.Parameter(torch.Tensor(som_dim[0], som_dim[1], latent_dim))
@@ -117,6 +130,7 @@ class DPSOM(nn.Module):
 
         self.decoder_mean = nn.Sequential(
             nn.Linear(500, input_length * input_channels),
+            nn.Sigmoid()
         )
         self.decoder_std = nn.Sequential(
             nn.Linear(500, input_length * input_channels), nn.Softplus()
@@ -152,13 +166,40 @@ class DPSOM(nn.Module):
         self._k_right = (k_1 * self.som_dim[0] + k2_right).long().to(device)
         self._k_left = (k_1 * self.som_dim[0] + k2_left).long().to(device)
 
-    def init_optimizer(self):
-        """Uses the hyperparameters given during model creation to (re-)initialize optimizer and scheduler"""
+    def init_optimizer(
+        self,
+        learning_rate: float | None = None,
+        decay_steps: int | None = None,
+        decay_factor: float | None = None,
+    ):
+        """Uses the hyperparameters given during model creation to (re-)initialize optimizer and scheduler
 
-        self.optimizer = optim.Adam(self.parameters(), lr=self.learning_rate)
-        self.scheduler = optim.lr_scheduler.StepLR(
-            self.optimizer, step_size=self.decay_steps, gamma=self.decay_factor
+        Arguments can be used to overwrite the default. If none is provided defaults from model initialization are used.
+        """
+
+        self.optimizer = optim.Adam(
+            self.parameters(), lr=learning_rate or self.learning_rate
         )
+        self.scheduler = optim.lr_scheduler.StepLR(
+            self.optimizer,
+            step_size=decay_steps or self.decay_steps,
+            gamma=decay_factor or self.decay_factor,
+        )
+
+    def step(self, reset: bool = False):
+        """Step for internal changes to loss factors and similar. Run once per epoch.
+
+        NOTE: Manual calling of `optimizer.step()` and `scheduler.step()` is still required
+        """
+
+        if reset:
+            self._epochs = 0
+            self.prior = self._initial_factors["prior"]
+        else:
+            self._epochs += 1
+
+        if self._epochs > self.prior_anneal_warmup:
+            self.prior += 1.0 / self.prior_anneal_time
 
     def encode(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Encoder that returns parameters of latent distribution.
@@ -176,6 +217,9 @@ class DPSOM(nn.Module):
         h = self.encoder(x)
 
         mean, log_var = self.latent_mean(h), self.latent_logvar(h)
+
+        print(f"ENCODER - x: {torch.isnan(x).sum()} / {x.min()} / {x.max()}, h: {torch.isnan(h).sum()}")
+
         return mean, log_var
 
     def decode(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -285,7 +329,7 @@ class DPSOM(nn.Module):
         x = x.view(-1, self.input_length * self.input_channels)
 
         # Reconstruction loss
-        dist = D.Independent(D.Normal(x_hat_mean, x_hat_std), 1)
+        dist = D.Independent(D.Normal(x_hat_mean, x_hat_std + EPSILON), 1)
         log_lh_loss = -torch.mean(dist.log_prob(x))
 
         # KL divergence loss

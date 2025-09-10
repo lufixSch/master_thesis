@@ -3,7 +3,7 @@ from numpy import ndarray
 import matplotlib.pyplot as plt
 
 
-def plot_som(centroids: ndarray, labels: ndarray, dim: tuple[int, int]):
+def labeled_som(centroids: ndarray, labels: ndarray, dim: tuple[int, int]):
     """plot the SOM grid with a color indicating the average label value for the centroid
 
     Args:
@@ -28,7 +28,7 @@ def plot_som(centroids: ndarray, labels: ndarray, dim: tuple[int, int]):
     plt.ylabel("Y")
 
 
-def plot_som_usage(centroids: ndarray, dim: tuple[int, int]):
+def som_usage(centroids: ndarray, dim: tuple[int, int]):
     """plot the SOM grid usage
 
     Args:

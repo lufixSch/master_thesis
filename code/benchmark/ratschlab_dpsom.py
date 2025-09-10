@@ -8,36 +8,42 @@ import matplotlib.pyplot as plt
 
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import DPSOM
-from .som import plot_som_usage, plot_som
-from .reconstruction import plot_reconstruction_error, plot_reconstructions
+from ..plot import som_usage, labeled_som, reconstruction_error, reconstruction_sequence, savefig
 
-
-def save_fig(dir: Path):
-    """Save figure (and log save directory)"""
-
-    plt.savefig(dir)
-    print(f"Saved figure: {dir}")
+BATCH_SIZE = 2000
+"""Batch size for centroid calculation to reduce memory footprint"""
 
 
 def display_som(
-    save_dir: Path, model: DPSOM, input: torch.Tensor, labels: torch.Tensor
+    save_dir: Path,
+    model: DPSOM,
+    input: torch.Tensor,
+    labels: torch.Tensor,
 ):
     """Display different SOM metrics"""
 
     input_flat = input.reshape(input.shape[0] * input.shape[1], -1)
     labels_flat = labels.reshape(input.shape[0] * input.shape[1], -1)
 
-    rows, cols = model.centroid(input_flat)
-    centroids = np.stack([rows, cols], axis=1)
+    centroids = np.array([])
+    for i in range(0, input_flat.shape[0], BATCH_SIZE):
+        batch = input_flat[i : i + BATCH_SIZE]
+        batch_rows, batch_cols = model.centroid(batch)
+        batch_centroids = np.stack([batch_rows, batch_cols], axis=1)
+        centroids = (
+            batch_centroids
+            if i == 0
+            else np.concatenate([centroids, batch_centroids], axis=0)
+        )
 
-    plot_som_usage(centroids, dim=model.som_dim)
-    save_fig(save_dir / "som_usage.pdf")
+    som_usage(centroids, dim=model.som_dim)
+    savefig(save_dir / "som_usage.pdf")
     plt.clf()
 
     full_score_24 = labels_flat.numpy()[:, 3]
     print(f"Average 'full_score_24': {full_score_24.mean()}")
-    plot_som(centroids, full_score_24, dim=model.som_dim)
-    save_fig(save_dir / "som_full_score_24.pdf")
+    labeled_som(centroids, full_score_24, dim=model.som_dim)
+    savefig(save_dir / "som_full_score_24.pdf")
     plt.clf()
 
 
@@ -48,17 +54,16 @@ def display_vae(save_dir: Path, model: DPSOM, input: torch.Tensor):
     z, _ = model.encode(input_flat)
     x_hat_flat, _ = model.decode(z)
 
-    plot_reconstruction_error(input_flat.numpy(), x_hat_flat.numpy())
-    save_fig(save_dir / "reconstruction_error.pdf")
+    reconstruction_error(input_flat.numpy(), x_hat_flat.numpy())
+    savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
-
 
     # Choose a random row from input and x_hat for reconstruction plot
     idx = np.random.randint(0, input.shape[0])
 
     x_hat = x_hat_flat.reshape(input.shape)
-    plot_reconstructions(input.numpy()[idx], x_hat.numpy()[idx])
-    save_fig(save_dir / "reconstructions.pdf")
+    reconstruction_sequence(input.numpy()[idx], x_hat.numpy()[idx])
+    savefig(save_dir / "reconstructions.pdf")
     plt.clf()
 
 
@@ -87,7 +92,7 @@ def main():
     parser.add_argument(
         "--plots",
         type=str,
-        default=PLOT_DIR,
+        default=PLOT_DIR / "benchmarks",
         help="Path to the plots directory (Plots will be added to a subdirectory called <name>",
     )
 
@@ -107,4 +112,8 @@ def main():
 
     with torch.no_grad():
         display_som(save_dir, model, input, labels)
-        display_vae(save_dir, model, input) # Reduce data to improve performance
+        display_vae(save_dir, model, input)  # Reduce data to improve performance
+
+
+if __name__ == "__main__":
+    main()

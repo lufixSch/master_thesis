@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def plot_reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
+def reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
     """Plot reconstruction error between original and reconstructed data using box plots.
 
     Args:
@@ -24,7 +24,7 @@ def plot_reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
     plt.tight_layout()
 
 
-def plot_reconstructions(original: np.ndarray, reconstructed: np.ndarray):
+def reconstruction_sequence(original: np.ndarray, reconstructed: np.ndarray):
     """Plot original and reconstructed sequences for each feature in subplots.
 
     Args:
