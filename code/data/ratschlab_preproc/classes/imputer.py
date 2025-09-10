@@ -14,13 +14,14 @@ class Timegridder():
     def __init__(self, timegrid_step_mins=60.0):
 
         # List of selected vitalPeriodic variables
-        self.sel_vs_vars = ["temperature", "sao2", "heartrate", "respiration", "cvp", "etco2", "systemicsystolic",
-                            "systemicdiastolic", "systemicmean", "pasystolic", "padiastolic", "pamean",
-                            "st1", "st2", "st3"]
+        self.sel_vs_vars = ["cvp", "heartrate", "respiration", "sao2", "st1", "st2", "st3", "systemicdiastolic", "systemicmean", "systemicsystolic", "temperature",
+            # "etco2", "pasystolic", "padiastolic", "pamean", # Removed to get the 98 Features used in the paper
+        ]
 
         # List of selected vitalAperiodic variables
-        self.sel_avs_vars = ["noninvasivesystolic", "noninvasivediastolic", "noninvasivemean", "paop", "cardiacoutput",
-                             "cardiacinput", "svr", "svri", "pvr", "pvri"]
+        self.sel_avs_vars = ["noninvasivediastolic", "noninvasivemean", "noninvasivesystolic", 
+            # "paop", "cardiacoutput", "cardiacinput", "svr", "svri", "pvr", "pvri" # Removed to get the 98 Features used in the paper
+        ]
 
         # Time grid interval length in minutes
         self.timegrid_step_mins = timegrid_step_mins

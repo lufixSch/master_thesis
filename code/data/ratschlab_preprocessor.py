@@ -20,8 +20,8 @@ from .ratschlab_preproc import (
     save_variable_quantiles,
     save_model_inputs,
 )
-from .loader import load_eicu_table, load_eicu_table_chunks
-from ..const import DATA_DIR
+from .tables import load_eicu_table, load_eicu_table_chunks, convert_eicu_csv_to_hdf
+from ..const import DATA_DIR, EPSILON
 
 RESULT_DIR = DATA_DIR / "eicu" / "ratschlab_preproc"
 
@@ -65,64 +65,6 @@ LARGE_TABLES = [
 
 def print_step(text: str):
     print(f"--- {text} ---")
-
-
-def hdf_convert_memory_efficient(
-    source: Path,
-    dest: Path,
-    dset_key: str,
-    chunksize: int = 10000,
-    compression_level: int = 5,
-    compression_algorithm: str = "blosc:lz4",
-    skip_existing: bool = False,
-):
-    """Memory efficient convertion to HDF"""
-
-    for table in TABLES:
-        out_path = dest / f"{table}.h5"
-        if skip_existing and out_path.exists():
-            print("Skipping table {}".format(table))
-            continue
-
-        print("Processing table {}".format(table))
-
-        df = load_eicu_table(table, location=source)
-        df.to_hdf(
-            out_path,
-            key=dset_key,
-            mode="w",
-            format="table",
-            data_columns=["patientunitstayid"],
-            complevel=compression_level,
-            complib=compression_algorithm,
-        )
-
-        # Ensure dataframe is removed from memory before next one is loaded
-        # Reduces memory footprint
-        del df
-        gc.collect()
-
-    # Large tables are converted chunk wise
-    for table in LARGE_TABLES:
-        out_path = dest / f"{table}.h5"
-        if skip_existing and out_path.exists():
-            print("Skipping table {}".format(table))
-            continue
-
-        print("Processing table {}".format(table))
-
-        with pd.HDFStore(
-            out_path,
-            mode="w",
-            complevel=compression_level,
-            complib=compression_algorithm,
-        ) as store:
-            for chunk in load_eicu_table_chunks(
-                table, location=source, chunksize=chunksize
-            ):
-                store.append(
-                    dset_key, chunk, format="table", data_columns=["patientunitstayid"]
-                )
 
 
 def run_timegrid_one_batch(
@@ -204,11 +146,15 @@ def parmap_batch_generator(
     time_series_all = []
     time_series_endpoint_all = []
 
-    data_frame: pd.DataFrame = pd.concat([pd.read_hdf(p) for p in data_total]).fillna(0)
-    data_frame_endpoint: pd.DataFrame = pd.concat([pd.read_hdf(p) for p in endpoints_total]).fillna(0)
+    data_frame: pd.DataFrame = pd.concat(
+        parmap.map(pd.read_hdf, data_total, pm_processes=n_cpu)
+    ).fillna(0)
+    data_frame_endpoint: pd.DataFrame = pd.concat(
+        parmap.map(pd.read_hdf, endpoints_total, pm_processes=n_cpu)
+    ).fillna(0)
 
     mins_dynamic = data_frame.quantile(0.05)
-    scales_dynamic = data_frame.quantile(0.95) - mins_dynamic
+    scales_dynamic = data_frame.quantile(0.95) - mins_dynamic + EPSILON
 
     assert not data_frame.isnull().values.any(), "No NaNs allowed"
     assert not data_frame_endpoint.isnull().values.any(), "No NaNs allowed"
@@ -222,7 +168,7 @@ def parmap_batch_generator(
         max_n_step,
         mins_dynamic,
         scales_dynamic,
-        pm_processes=n_cpu
+        pm_processes=n_cpu,
     )
 
     for a in range(len(temp)):
@@ -349,19 +295,11 @@ def main():
     print_step("Convert to HDF")
     hdf_dir.mkdir(parents=True, exist_ok=True)
 
-    # hdf_convert(
-    #     {
-    #         "dset_key": dset_key,
-    #         "hdf_comp_level": 5,
-    #         "hdf_comp_alg": "blosc:lz4",
-    #         "source_data_dir": sourc_dir,
-    #         "dest_dir": hdf_dir,
-    #     }
-    # )
-
-    hdf_convert_memory_efficient(
+    convert_eicu_csv_to_hdf(
         sourc_dir,
         hdf_dir,
+        TABLES,
+        LARGE_TABLES,
         dset_key,
         chunksize=args.chunk_size,
         skip_existing=args.skip,
@@ -562,7 +500,9 @@ def main():
     data_total = glob(str(time_grid / "batch_*.h5"))
     endpoints_total = glob(str(labels / "batch_*.h5"))
 
-    data, labels = parmap_batch_generator(data_total, endpoints_total, max_n_step=72, n_cpu=args.n_cpu)
+    data, labels = parmap_batch_generator(
+        data_total, endpoints_total, max_n_step=72, n_cpu=args.n_cpu
+    )
     labels = np.array(labels)
     data = np.array(data)
     hf = h5py.File(out_dir / "eICU_data.h5", "w")

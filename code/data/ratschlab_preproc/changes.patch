@@ -13,7 +13,7 @@ diff -ur ../dpsom/eicu_preproc/classes/dynamic_endpoints.py code/data/ratschlab_
  
 diff -ur ../dpsom/eicu_preproc/classes/imputer.py code/data/ratschlab_preproc/classes/imputer.py
 --- ../dpsom/eicu_preproc/classes/imputer.py	2025-08-28 12:08:16.218155477 +0200
-+++ code/data/ratschlab_preproc/classes/imputer.py	2025-08-28 14:52:54.885731130 +0200
++++ code/data/ratschlab_preproc/classes/imputer.py	2025-09-10 13:36:33.881303466 +0200
 @@ -2,12 +2,11 @@
  Imputation on eICU
  """
@@ -29,6 +29,26 @@ diff -ur ../dpsom/eicu_preproc/classes/imputer.py code/data/ratschlab_preproc/cl
  
  class Timegridder():
      ''' Function transforming the input table from the eICU tables into imputed values'''
+@@ -15,13 +14,14 @@
+     def __init__(self, timegrid_step_mins=60.0):
+ 
+         # List of selected vitalPeriodic variables
+-        self.sel_vs_vars = ["temperature", "sao2", "heartrate", "respiration", "cvp", "etco2", "systemicsystolic",
+-                            "systemicdiastolic", "systemicmean", "pasystolic", "padiastolic", "pamean",
+-                            "st1", "st2", "st3"]
++        self.sel_vs_vars = ["cvp", "heartrate", "respiration", "sao2", "st1", "st2", "st3", "systemicdiastolic", "systemicmean", "systemicsystolic", "temperature",
++            # "etco2", "pasystolic", "padiastolic", "pamean", # Removed to get the 98 Features used in the paper
++        ]
+ 
+         # List of selected vitalAperiodic variables
+-        self.sel_avs_vars = ["noninvasivesystolic", "noninvasivediastolic", "noninvasivemean", "paop", "cardiacoutput",
+-                             "cardiacinput", "svr", "svri", "pvr", "pvri"]
++        self.sel_avs_vars = ["noninvasivediastolic", "noninvasivemean", "noninvasivesystolic", 
++            # "paop", "cardiacoutput", "cardiacinput", "svr", "svri", "pvr", "pvri" # Removed to get the 98 Features used in the paper
++        ]
+ 
+         # Time grid interval length in minutes
+         self.timegrid_step_mins = timegrid_step_mins
 Only in code/data/ratschlab_preproc/classes: __init__.py
 Only in code/data/ratschlab_preproc/classes: __pycache__
 diff -ur ../dpsom/eicu_preproc/compute_patient_batches.py code/data/ratschlab_preproc/compute_patient_batches.py
@@ -45,7 +65,7 @@ diff -ur ../dpsom/eicu_preproc/compute_patient_batches.py code/data/ratschlab_pr
      pid_list = mlhc_io.read_list_from_file(configs["included_pid_path"])
 diff -ur ../dpsom/eicu_preproc/compute_quantiles.py code/data/ratschlab_preproc/compute_quantiles.py
 --- ../dpsom/eicu_preproc/compute_quantiles.py	2025-08-28 12:08:16.218155477 +0200
-+++ code/data/ratschlab_preproc/compute_quantiles.py	2025-08-29 15:34:45.433997872 +0200
++++ code/data/ratschlab_preproc/compute_quantiles.py	2025-09-09 18:39:16.237106197 +0200
 @@ -6,17 +6,18 @@
  import pandas as pd
  import numpy as np
@@ -308,7 +328,7 @@ diff -ur ../dpsom/eicu_preproc/timegrid_all_patients.py code/data/ratschlab_prep
  
 diff -ur ../dpsom/eicu_preproc/timegrid_one_batch.py code/data/ratschlab_preproc/timegrid_one_batch.py
 --- ../dpsom/eicu_preproc/timegrid_one_batch.py	2025-08-28 12:08:16.218844935 +0200
-+++ code/data/ratschlab_preproc/timegrid_one_batch.py	2025-08-28 14:52:17.937458120 +0200
++++ code/data/ratschlab_preproc/timegrid_one_batch.py	2025-09-10 17:13:54.776479990 +0200
 @@ -6,9 +6,6 @@
  import os
  import os.path
@@ -332,3 +352,19 @@ diff -ur ../dpsom/eicu_preproc/timegrid_one_batch.py code/data/ratschlab_preproc
  
  def timegrid_one_batch(configs):
      batch_id=configs["batch_id"]    
+@@ -29,7 +25,6 @@
+     with open(configs["pid_batch_file"], 'rb') as fp:
+         obj = pickle.load(fp)
+         batch_to_lst = obj["batch_to_lst"]
+-        batches = list(sorted(batch_to_lst.keys()))
+         batch_idxs = batch_to_lst[batch_id]    
+     
+     first_write = True
+@@ -56,7 +51,6 @@
+ 
+             with open(configs["selected_lab_vars"], 'r') as fp:
+                 csv_fp = csv.reader(fp, delimiter='\t')
+-                next(csv_fp)
+                 for lab_name in csv_fp:
+                     lab_vars.append(lab_name[0].strip())
+ 

@@ -25,7 +25,6 @@ def timegrid_one_batch(configs):
     with open(configs["pid_batch_file"], 'rb') as fp:
         obj = pickle.load(fp)
         batch_to_lst = obj["batch_to_lst"]
-        batches = list(sorted(batch_to_lst.keys()))
         batch_idxs = batch_to_lst[batch_id]    
     
     first_write = True
@@ -52,7 +51,6 @@ def timegrid_one_batch(configs):
 
             with open(configs["selected_lab_vars"], 'r') as fp:
                 csv_fp = csv.reader(fp, delimiter='\t')
-                next(csv_fp)
                 for lab_name in csv_fp:
                     lab_vars.append(lab_name[0].strip())
 

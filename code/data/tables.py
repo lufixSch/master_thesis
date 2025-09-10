@@ -1,6 +1,9 @@
 import csv
-from pathlib import Path
+import gc
 import typing
+from pathlib import Path
+
+import pandas as pd
 from pandas import DataFrame, read_csv, read_hdf
 from numpy import float64, int32, int64, uint32, uint8
 from pandas.io.parsers import TextFileReader
@@ -252,3 +255,78 @@ def load_eicu_hdf_chunks(
         iterator=True,
         chunksize=chunksize,
     )
+
+
+def convert_eicu_csv_to_hdf(
+    source: Path,
+    dest: Path,
+    tables: list[str],
+    large_tables: list[str],
+    dset_key: str = "data",
+    chunksize: int = 10000,
+    compression_level: int = 5,
+    compression_algorithm: str = "blosc:lz4",
+    skip_existing: bool = False,
+):
+    """Memory efficient convertion from CSV to HDF
+
+    Args:
+        source: Path to the source directory containing the CSV files.
+        dest: Path to the destination directory where HDF files will be saved.
+        tables: List of table names to convert.
+        large_tables: List of large table names to convert chunk-wise (NOTE: Large tables require a full datatype schema in `EICU_DTYPES` otherwise conversion may fail).
+        dset_key: The key under which data will be stored in the HDF file (default is "data").
+        chunksize: Number of rows per chunk for large tables (default is 10000).
+        compression_level: Level of compression for the HDF file (default is 5).
+        compression_algorithm: Algorithm used for compression (default is "blosc:lz4").
+        skip_existing: If True, skips conversion for tables that already exist in the destination directory (default is False).
+    """
+
+    # Create destination directory if it doesn't exist
+    dest.mkdir(parents=True, exist_ok=True)
+
+    for table in tables:
+        out_path = dest / f"{table}.h5"
+        if skip_existing and out_path.exists():
+            print("Skipping table {}".format(table))
+            continue
+
+        print("Processing table {}".format(table))
+
+        df = load_eicu_table(table, location=source)
+        df.to_hdf(
+            out_path,
+            key=dset_key,
+            mode="w",
+            format="table",
+            data_columns=["patientunitstayid"],
+            complevel=compression_level,
+            complib=compression_algorithm,
+        )
+
+        # Ensure dataframe is removed from memory before next one is loaded
+        # Reduces memory footprint
+        del df
+        gc.collect()
+
+    # Convert large tables in chunks
+    for table in large_tables:
+        out_path = dest / f"{table}.h5"
+        if skip_existing and out_path.exists():
+            print("Skipping table {}".format(table))
+            continue
+
+        print("Processing table {}".format(table))
+
+        with pd.HDFStore(
+            out_path,
+            mode="w",
+            complevel=compression_level,
+            complib=compression_algorithm,
+        ) as store:
+            for chunk in load_eicu_table_chunks(
+                table, location=source, chunksize=chunksize
+            ):
+                store.append(
+                    dset_key, chunk, format="table", data_columns=["patientunitstayid"]
+                )
