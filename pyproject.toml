@@ -17,9 +17,12 @@ dependencies = [
 ]
 
 [project.scripts]
+# Data analysis
+analyze_batch = "rlhpd.data.analyze_batch:main"
+
 # Data Preprocessing
 preprocessor = "rlhpd.data.preprocessor:main"
-ratschlab_preprocessor = "rlhpd.data.ratschlab_preprocessor:main"
+preprocessor_ratschlab = "rlhpd.data.ratschlab_preprocessor:main"
 
 # Model training
 train_dpsom = "rlhpd.training.dpsom:main"
