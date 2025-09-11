@@ -28,7 +28,7 @@ def histograms_with_percentile(
     axes: ndarray = axes.flatten()
 
     for i, col in enumerate(columns):
-        df[col].hist(ax=axes[i], bins=bins, density=True, alpha=0.6)
+        df[col].hist(ax=axes[i], bins=bins, alpha=0.6)
         axes[i].set_xlabel(col)
         axes[i].set_ylabel("Frequency")
         if use_log:

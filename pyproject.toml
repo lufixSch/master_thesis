@@ -28,7 +28,7 @@ preprocessor_ratschlab = "rlhpd.data.ratschlab_preprocessor:main"
 train_dpsom = "rlhpd.training.dpsom:main"
 
 # Model/Data analysis
-plot_ratschlab_dpsom = "rlhpd.display.ratschlab_dpsom:main"
+benchmark_ratschlab_dpsom = "rlhpd.benchmark.ratschlab_dpsom:main"
 
 [project.optional-dependencies]
 cuda = ["torch==2.7.1+cu128"]

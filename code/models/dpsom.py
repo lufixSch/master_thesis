@@ -4,14 +4,48 @@ Reproduction of DPSOM from [T-DPSOM - An Interpretable Clustering Method for Uns
 Original Code: https://github.com/ratschlab/dpsom
 """
 
+import math
 from pathlib import Path
 from typing import Self, Tuple
 import torch
 import torch.nn as nn
 import torch.distributions as D
 import torch.optim as optim
+import torch.nn.functional as F
 
 from ..const import EPSILON
+
+
+class IndependentNormal:
+    """Independent multivariate normal distribution parametrized by mean and standard deviation
+
+    NOTE: Can be initialized with multiple batches. Always assumes dim 0 to be batches.
+    """
+
+    def __init__(self, mean: torch.Tensor, std: torch.Tensor) -> None:
+        if mean.shape != std.shape:
+            raise ValueError(
+                f"Mean and Standard deviation should have the same dimensions but are instead: {mean.shape} (mean), {std.shape} (std)"
+            )
+
+        self.mean = mean
+        self.std = std
+
+    def sample(self) -> torch.Tensor:
+        """Sample from distribution with support for backpropagation"""
+
+        eps = torch.randn_like(self.std)
+        return self.mean + self.std * eps
+
+    def log_prob(self, x: torch.Tensor) -> torch.Tensor:
+        var = self.std**2
+        log_std = (self.std + EPSILON).log()
+
+        return (
+            -((x - self.mean) ** 2) / (2 * var + EPSILON)
+            - log_std
+            - math.log(math.sqrt(2 * math.pi))
+        ).sum(dim=1)
 
 
 class DPSOM(nn.Module):
@@ -130,7 +164,6 @@ class DPSOM(nn.Module):
 
         self.decoder_mean = nn.Sequential(
             nn.Linear(500, input_length * input_channels),
-            nn.Sigmoid()
         )
         self.decoder_std = nn.Sequential(
             nn.Linear(500, input_length * input_channels), nn.Softplus()
@@ -217,9 +250,6 @@ class DPSOM(nn.Module):
         h = self.encoder(x)
 
         mean, log_var = self.latent_mean(h), self.latent_logvar(h)
-
-        print(f"ENCODER - x: {torch.isnan(x).sum()} / {x.min()} / {x.max()}, h: {torch.isnan(h).sum()}")
-
         return mean, log_var
 
     def decode(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -294,7 +324,7 @@ class DPSOM(nn.Module):
         dist_flat = self.embedding_dist_flat(z)
 
         q = 1.0 / (1.0 + dist_flat / self.alpha) ** ((self.alpha + 1.0) / 2.0)
-        return q / q.sum(dim=1, keepdim=True)
+        return q / (q.sum(dim=1, keepdim=True) + EPSILON)
 
     def target_distribution(self, q: torch.Tensor) -> torch.Tensor:
         """Compute target T-Distribution"""
@@ -329,7 +359,7 @@ class DPSOM(nn.Module):
         x = x.view(-1, self.input_length * self.input_channels)
 
         # Reconstruction loss
-        dist = D.Independent(D.Normal(x_hat_mean, x_hat_std + EPSILON), 1)
+        dist = IndependentNormal(x_hat_mean, x_hat_std)
         log_lh_loss = -torch.mean(dist.log_prob(x))
 
         # KL divergence loss
@@ -384,7 +414,7 @@ class DPSOM(nn.Module):
         )  # Detach so that PSOM loss doesn't influence encoder
 
         # Commitment loss
-        commit_loss = (p * torch.log(p / (q + EPSILON))).sum(dim=1).mean()
+        commit_loss = (p * torch.log((p / (q + EPSILON))) + EPSILON).sum(dim=1).mean()
 
         # SOM loss
         soft_som_loss = self.soft_som_loss(q_ng)

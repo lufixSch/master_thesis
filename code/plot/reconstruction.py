@@ -24,7 +24,7 @@ def reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
     plt.tight_layout()
 
 
-def reconstruction_sequence(original: np.ndarray, reconstructed: np.ndarray):
+def reconstruction_sequence(original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray):
     """Plot original and reconstructed sequences for each feature in subplots.
 
     Args:
@@ -45,11 +45,13 @@ def reconstruction_sequence(original: np.ndarray, reconstructed: np.ndarray):
         # Plot original and reconstructed sequences for this feature
         axis.plot(original[:, i], label="Original", alpha=0.7)
         axis.plot(reconstructed[:, i], label="Reconstructed", alpha=0.7)
+        axis.axhline(mean[i], color='red', linestyle='--', label='Feature Mean')
         axis.set_ylim(-0.1, 1.1)
         axis.set_title(f"Feature {i + 1}")
         axis.set_xlabel("Time Step")
         axis.set_ylabel("Value")
         axis.legend()
+        axis.grid(True)
         axis.grid(True)
 
     # Add global legend

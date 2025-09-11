@@ -344,7 +344,7 @@ def train_dpsom(
             x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
 
             print(
-                f"X: {torch.isnan(x).sum()}, X Mean: {torch.isnan(x_hat_mean).sum()}, X Log Var: {torch.isnan(x_hat_log_var).sum()}"
+                f"X: {x.isnan().sum()} / {x.isinf().sum()}, X Mean: {torch.isnan(x_hat_mean).sum()}, X Log Var: {torch.isnan(x_hat_log_var).sum()}"
             )
             print(
                 f"Z: {torch.isnan(z).sum()}, Z Mean: {torch.isnan(z_mean).sum()}, Z Log Var: {torch.isnan(z_log_var).sum()}"
@@ -361,7 +361,9 @@ def train_dpsom(
 
             model.optimizer.zero_grad()
 
-            print(f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}")
+            print(
+                f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}, Commit: {commit_loss}, SOM: {som_loss}"
+            )
             if loss.isinf().any():
                 print("WARNING: skipping batch becaus of inf loss")
                 continue

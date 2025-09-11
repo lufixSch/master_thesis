@@ -61,8 +61,9 @@ def display_vae(save_dir: Path, model: DPSOM, input: torch.Tensor):
     # Choose a random row from input and x_hat for reconstruction plot
     idx = np.random.randint(0, input.shape[0])
 
+    feature_mean = input_flat.mean(dim=1).numpy()
     x_hat = x_hat_flat.reshape(input.shape)
-    reconstruction_sequence(input.numpy()[idx], x_hat.numpy()[idx])
+    reconstruction_sequence(input.numpy()[idx], x_hat.numpy()[idx], feature_mean)
     savefig(save_dir / "reconstructions.pdf")
     plt.clf()
 
