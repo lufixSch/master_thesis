@@ -2,6 +2,7 @@ from argparse import ArgumentParser
 from functools import partial
 import gc
 from glob import glob
+import json
 from pathlib import Path
 from multiprocessing import Pool
 import pickle
@@ -20,8 +21,10 @@ from .ratschlab_preproc import (
     save_variable_quantiles,
     save_model_inputs,
 )
-from .tables import load_eicu_table, load_eicu_table_chunks, convert_eicu_csv_to_hdf
-from ..const import DATA_DIR, EPSILON
+from .tables import convert_eicu_csv_to_hdf
+from ..const import DATA_DIR
+
+NORM_VALUES_URL = "https://github.com/ratschlab/dpsom/raw/refs/heads/master/data/time_grid/normalization_values.h5"
 
 RESULT_DIR = DATA_DIR / "eicu" / "ratschlab_preproc"
 
@@ -141,7 +144,12 @@ def run_label_one_batch(
 
 
 def parmap_batch_generator(
-    data_total: list[str], endpoints_total: list[str], max_n_step: int, n_cpu: int
+    data_total: list[str],
+    endpoints_total: list[str],
+    mins_dynamic,
+    scales_dynamic,
+    max_n_step: int,
+    n_cpu: int,
 ):
     time_series_all = []
     time_series_endpoint_all = []
@@ -153,8 +161,29 @@ def parmap_batch_generator(
         parmap.map(pd.read_hdf, endpoints_total, pm_processes=n_cpu)
     ).fillna(0)
 
-    mins_dynamic = data_frame.quantile(0.05)
-    scales_dynamic = data_frame.quantile(0.95) - mins_dynamic + EPSILON
+    # Fetch 5th and 95th quantile for scaling
+    # min = []
+    # max = []
+    # with open(quantiles, mode="r") as f:
+    #     quantiles_dict = json.load(f)
+    #
+    # for col in data_frame.columns:
+    #     # Ignore scaling for patient id or timestamp
+    #     if col in ["patientunitstayid", "ts"]:
+    #         min.append(0)
+    #         max.append(1)
+    #         continue
+    #
+    #     if str(col).startswith("vs"):
+    #         col = "periodic" + str(col).lstrip("vs")
+    #     elif str(col).startswith("avs"):
+    #         col = "aperiodic" + str(col).lstrip("avs")
+    #
+    #     min.append(quantiles_dict[col][4])
+    #     max.append(quantiles_dict[col][-5])
+
+    # mins_dynamic = np.array(min)
+    # scales_dynamic = np.array(max) - mins_dynamic
 
     assert not data_frame.isnull().values.any(), "No NaNs allowed"
     assert not data_frame_endpoint.isnull().values.any(), "No NaNs allowed"
@@ -207,6 +236,11 @@ def main():
         "--out",
         default=DATA_DIR / "eicu" / "ratschlab",
         help="The directory where temporary files and the preprocessed data is saved (Default: data/eicu/ratschlab)",
+    )
+    parser.add_argument(
+        "--normalization-values",
+        default=DATA_DIR / "eicu" / "ratschlab" / "normalization_values.h5",
+        help=f"Path to normalization_values.h5. Download from {NORM_VALUES_URL} (Default: data/eicu/ratschlab/normalization_values.h5)",
     )
     parser.add_argument(
         "-d",
@@ -500,8 +534,15 @@ def main():
     data_total = glob(str(time_grid / "batch_*.h5"))
     endpoints_total = glob(str(labels / "batch_*.h5"))
 
+    # path of the labels of the mins/scales
+    if not Path(args.normalization_values).exists():
+        raise ValueError(f"Normalization Values missing. Download from {NORM_VALUES_URL} and rerun with --skip argument")
+
+    mins_dynamic = pd.read_hdf(args.normalization_values,"mins_dynamic")
+    scales_dynamic = pd.read_hdf(args.normalization_values, "scales_dynamic")
+
     data, labels = parmap_batch_generator(
-        data_total, endpoints_total, max_n_step=72, n_cpu=args.n_cpu
+        data_total, endpoints_total, mins_dynamic, scales_dynamic, max_n_step=72, n_cpu=args.n_cpu
     )
     labels = np.array(labels)
     data = np.array(data)
