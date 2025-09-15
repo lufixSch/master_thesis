@@ -38,14 +38,17 @@ class IndependentNormal:
         return self.mean + self.std * eps
 
     def log_prob(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        - 0.5 ((x - mean ) ^ 2)(std ^ 2) - 0.5 log(2 pi) - log(std)
+        """
         var = self.std**2
-        log_std = (self.std + EPSILON).log()
+        log_std = (self.std).log()
 
         return (
-            -((x - self.mean) ** 2) / (2 * var + EPSILON)
+            -0.5 * ((x - self.mean) ** 2) / (var + EPSILON)
+            - 0.5 * math.log(2 * math.pi)
             - log_std
-            - math.log(math.sqrt(2 * math.pi))
-        ).sum(dim=1)
+        )  # .sum(dim=1)
 
 
 class DPSOM(nn.Module):
@@ -68,6 +71,7 @@ class DPSOM(nn.Module):
         theta: float = 1.0,
         dropout: float = 0.5,
         prior: float = 0.5,
+        max_prior: float = 1.0,
         prior_anneal_time: int = 200,
         prior_anneal_warmup: int = 10,
         device: str = "cpu",
@@ -88,6 +92,7 @@ class DPSOM(nn.Module):
             theta (float): Weight for the VAE loss (default: 1).
             dropout (float): Dropout factor for the feed-forward layers of the VAE (default: 0.5).
             prior (float): Weight of the regularization term of the ELBO (default: 0.5).
+            max_prior (float): Maximum weight of the regularization term of the ELBO (default: 1.0).
             prior_anneal_time (int): Factor to increase `prior` during training (default: 200).
             prior_anneal_warmup (int): Number of epochs to wait before changing `prior` (default: 10).
             device (str): The device the model is running on (default: cpu).
@@ -112,6 +117,7 @@ class DPSOM(nn.Module):
         self.dropout = dropout
 
         self.prior = prior
+        self.max_prior = max_prior
         self.prior_anneal_time = prior_anneal_time
         self.prior_anneal_warmup = prior_anneal_warmup
 
@@ -232,7 +238,7 @@ class DPSOM(nn.Module):
             self._epochs += 1
 
         if self._epochs > self.prior_anneal_warmup:
-            self.prior += 1.0 / self.prior_anneal_time
+            self.prior += min(1.0 / self.prior_anneal_time, self.max_prior)
 
     def encode(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Encoder that returns parameters of latent distribution.
@@ -323,13 +329,17 @@ class DPSOM(nn.Module):
 
         dist_flat = self.embedding_dist_flat(z)
 
-        q = 1.0 / (1.0 + dist_flat / self.alpha) ** ((self.alpha + 1.0) / 2.0)
-        return q / (q.sum(dim=1, keepdim=True) + EPSILON)
+        assert (dist_flat >= 0).all(), "Dist Flat should never be negative"
+
+        q = (EPSILON + 1.0 / (1.0 + dist_flat / self.alpha)) ** (
+            (self.alpha + 1.0) / 2.0
+        )  # Add epsilon to reduce numerical instability when something is divided by q
+        return q / q.sum(dim=1, keepdim=True)
 
     def target_distribution(self, q: torch.Tensor) -> torch.Tensor:
         """Compute target T-Distribution"""
 
-        p = q**2 / (q.sum(dim=0) + EPSILON)
+        p = q**2 / q.sum(dim=0)
         return p / p.sum(dim=1, keepdim=True)
 
     def vae_loss(
@@ -414,7 +424,7 @@ class DPSOM(nn.Module):
         )  # Detach so that PSOM loss doesn't influence encoder
 
         # Commitment loss
-        commit_loss = (p * torch.log((p / (q + EPSILON))) + EPSILON).sum(dim=1).mean()
+        commit_loss = (p * torch.log(p / q)).sum(dim=1).mean()
 
         # SOM loss
         soft_som_loss = self.soft_som_loss(q_ng)
@@ -448,7 +458,7 @@ class DPSOM(nn.Module):
         neighbour_assignments = torch.stack([q_up, q_down, q_left, q_right], dim=2)
 
         # log neighbour assignment and sum all neighbours for each centroid
-        neighbour_log = torch.log(neighbour_assignments + EPSILON).sum(dim=2)
+        neighbour_log = torch.log(neighbour_assignments).sum(dim=2)
 
         # multiply with center embedding assignment and sum all centroids
         som_loss = -(q.detach() * neighbour_log).sum(dim=1).mean()
@@ -518,17 +528,27 @@ class DPSOM(nn.Module):
                     "theta": self.theta,
                     "dropout": self.dropout,
                     "prior": self.prior,
+                    "max_prior": self.max_prior,
+                    "prior_anneal_time": self.prior_anneal_time,
+                    "prior_anneal_warmup": self.prior_anneal_warmup,
                 },
             },
             path,
         )
 
     @classmethod
-    def load(cls, path: Path, device: str = "cpu") -> Self:
-        """Load model checkpoint from file"""
+    def load(cls, path: Path, device: str = "cpu", **overwrite) -> Self:
+        """Load model checkpoint from file
+
+        Args:
+            path (Path): Path to the model checkpoint
+            device (str): Device to use for the model
+            **overwrite: Overwrite model arguments (see model init, don't overwrite arguments affecting the parameter count)
+        """
 
         ckp = torch.load(path)
-        model = cls(**ckp["hyperparameters"], device=device)
+        hyperparameters = {**ckp["hyperparameters"], **overwrite}
+        model = cls(**hyperparameters, device=device)
         model.load_state_dict(ckp["state_dict"])
 
         return model

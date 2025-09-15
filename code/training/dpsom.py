@@ -9,6 +9,7 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 from argparse import ArgumentParser
 
+from .util import grad_norm, print_invalid_values
 from ..models import DPSOM
 from ..data import eICURatschlabDatasetFlat
 from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
@@ -46,11 +47,11 @@ def run_eval(
         # Evaluate Model
         for i, (batch, _) in enumerate(val_loader):
             x = batch.to(device)
-            x_hat_mean, x_hat_log_var, z_mean, z_log_var, _ = model(x)
+            x_hat_mean, x_hat_std, z_mean, z_log_var, _ = model(x)
             loss, recon_loss, kl_loss, commit_loss, som_loss = model.dpsom_loss(
                 x,
                 x_hat_mean,
-                x_hat_log_var,
+                x_hat_std,
                 z_mean,
                 z_log_var,
                 target_p[i * batch_size : (i + 1) * batch_size],
@@ -87,6 +88,7 @@ def pretrain_vae(
     model_dir: Path,
     device: str,
     writer: SummaryWriter,
+    debug: bool,
 ) -> DPSOM:
     """Pretrain VAE with ELBO loss"""
 
@@ -103,30 +105,36 @@ def pretrain_vae(
 
         for i, (batch, _) in enumerate(pbar):
             x = batch.to(device)
-            x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
+            x_hat_mean, x_hat_std, z_mean, z_log_var, z = model(x)
 
-            writer.add_scalar("Values/X Hat Log Var", x_hat_log_var.mean(), (epoch) * i)
-            writer.add_scalar("Values/Z Log Var", z_log_var.mean(), (epoch) * i)
+            writer.add_scalar("Values/X Std", x_hat_std.mean(), epoch * i)
+            writer.add_scalar(
+                "Values/Z Std", torch.exp(0.5 * z_log_var).mean(), epoch * i
+            )
 
-            print(
-                f"X: {torch.isnan(x).sum()}, X Mean: {torch.isnan(x_hat_mean).sum()}, X Log Var: {torch.isnan(x_hat_log_var).sum()}"
-            )
-            print(
-                f"Z: {torch.isnan(z).sum()}, Z Mean: {torch.isnan(z_mean).sum()}, Z Log Var: {torch.isnan(z_log_var).sum()}"
-            )
+            if debug:
+                print_invalid_values(x=x, x_hat_mean=x_hat_mean, x_hat_std=x_hat_std)
+                print_invalid_values(z=z, z_mean=z_mean, z_log_var=z_log_var)
 
             loss, recon_loss, kl_loss = model.vae_loss(
-                x, x_hat_mean, x_hat_log_var, z_mean, z_log_var
+                x, x_hat_mean, x_hat_std, z_mean, z_log_var
             )
 
-            print(f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}")
-            if loss.isinf().any():
-                print("WARNING: skipping batch becaus of inf loss")
+            if debug:
+                print(f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}")
+
+            if loss.isinf().any() or loss.isnan().any():
+                print("WARNING: skipping batch because of Inf/NaN loss")
                 continue
 
             model.optimizer.zero_grad()
 
             loss.backward()
+            # torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1e9)
+
+            if debug:
+                print(f"Gradient: {grad_norm(model)}")
+
             model.optimizer.step()
 
             train_loss += loss.item()
@@ -139,7 +147,6 @@ def pretrain_vae(
         avg_train_recon_loss = train_recon_loss / len(train_loader)
         avg_train_kl_loss = train_kl_loss / len(train_loader)
 
-        writer.add_scalar("Pretrain/LR", model.scheduler.get_last_lr()[0], epoch)
         writer.add_scalar("Pretrain/Prior", model.prior, epoch)
         writer.add_scalar("Pretrain/Total Loss", avg_train_loss, epoch)
         writer.add_scalar("Pretrain/Reconstruction Loss", avg_train_recon_loss, epoch)
@@ -173,6 +180,7 @@ def initialize_som(
     model_dir: Path,
     device: str,
     writer: SummaryWriter,
+    debug: bool,
 ) -> DPSOM:
     """Initialize SOM with standard clustering loss"""
 
@@ -206,7 +214,6 @@ def initialize_som(
         avg_train_commit_loss = train_commit_loss / len(train_loader)
         avg_train_som_loss = train_som_loss / len(train_loader)
 
-        writer.add_scalar("SOM Init/LR", model.scheduler.get_last_lr()[0], epoch)
         writer.add_scalar("SOM Init/Total Loss", avg_train_loss, epoch)
         writer.add_scalar("SOM Init/Commitment Loss", avg_train_commit_loss, epoch)
         writer.add_scalar("SOM Init/SOM Loss", avg_train_som_loss, epoch)
@@ -241,6 +248,7 @@ def train_dpsom(
     log_dir: Path = LOG_DIR / "dpsom",
     model_dir: Path = MODEL_DIR / "dpsom",
     device: str = "cuda" if torch.cuda.is_available() else "cpu",
+    debug: bool = False,
 ):
     """
     Train the DPSOM model with tree-phase training:
@@ -285,6 +293,7 @@ def train_dpsom(
             model_dir,
             device,
             writer,
+            debug,
         )
     else:
         print("Skipping Phase 1")
@@ -304,6 +313,7 @@ def train_dpsom(
             model_dir,
             device,
             writer,
+            debug,
         )
     else:
         print("Skipping Phase 2")
@@ -341,19 +351,23 @@ def train_dpsom(
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
         for i, (batch, _) in enumerate(pbar):
             x = batch.to(device)
-            x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
+            x_hat_mean, x_hat_std, z_mean, z_log_var, z = model(x)
 
-            print(
-                f"X: {x.isnan().sum()} / {x.isinf().sum()}, X Mean: {torch.isnan(x_hat_mean).sum()}, X Log Var: {torch.isnan(x_hat_log_var).sum()}"
+            writer.add_scalar("Values/X Std", x_hat_std.mean(), vae_epochs + epoch * i)
+            writer.add_scalar(
+                "Values/Z Std",
+                torch.exp(0.5 * z_log_var).mean(),
+                vae_epochs + epoch * i,
             )
-            print(
-                f"Z: {torch.isnan(z).sum()}, Z Mean: {torch.isnan(z_mean).sum()}, Z Log Var: {torch.isnan(z_log_var).sum()}"
-            )
+
+            if debug:
+                print_invalid_values(x=x, x_hat_mean=x_hat_mean, x_hat_std=x_hat_std)
+                print_invalid_values(z=z, z_mean=z_mean, z_log_var=z_log_var)
 
             loss, recon_loss, kl_loss, commit_loss, som_loss = model.dpsom_loss(
                 x,
                 x_hat_mean,
-                x_hat_log_var,
+                x_hat_std,
                 z_mean,
                 z_log_var,
                 target_p[i * batch_size : (i + 1) * batch_size],
@@ -361,14 +375,21 @@ def train_dpsom(
 
             model.optimizer.zero_grad()
 
-            print(
-                f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}, Commit: {commit_loss}, SOM: {som_loss}"
-            )
-            if loss.isinf().any():
-                print("WARNING: skipping batch becaus of inf loss")
+            if debug:
+                print(
+                    f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}, Commit: {commit_loss}, SOM: {som_loss}"
+                )
+
+            if loss.isinf().any() or loss.isnan().any():
+                print("WARNING: skipping batch because of Inf/NaN loss")
                 continue
 
             loss.backward()
+            # torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1e9)
+
+            if debug:
+                print(f"Gradient: {grad_norm(model)}")
+
             model.optimizer.step()
 
             train_loss += loss.item()
@@ -387,8 +408,6 @@ def train_dpsom(
         avg_train_som_loss = train_som_loss / len(train_loader)
 
         # Log metrics to TensorBoard
-        writer.add_scalar("Train/LR", model.scheduler.get_last_lr()[0], epoch)
-        writer.add_scalar("Train/Prior", model.prior, epoch)
         writer.add_scalar("Train/Total Loss", avg_train_loss, epoch)
         writer.add_scalar("Train/Reconstruction Loss", avg_train_recon_loss, epoch)
         writer.add_scalar("Train/KL Loss", avg_train_kl_loss, epoch)
@@ -442,6 +461,11 @@ def main():
         "--skip-som", action="store_true", help="Skip SOM initialization"
     )
     parser.add_argument("--skip", action="store_true", help="Skip joint training")
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debugging (Verbose logging, Autograd anomaly detection)",
+    )
 
     parser.add_argument("--latent-dim", type=int, default=100, help="Latent dimension")
     parser.add_argument(
@@ -512,7 +536,14 @@ def main():
 
     args = parser.parse_args()
 
-    # Load and preprocess data
+    ## Torch Config
+    torch.manual_seed(42)
+    torch.use_deterministic_algorithms(True)
+
+    if args.debug:
+        torch.autograd.set_detect_anomaly(True)
+
+    ## Load and preprocess data
     print("Loading Data...")
     data = eICURatschlabDatasetFlat(Path(args.data))
     train_subset, val_subset = random_split(data, lengths=[0.85, 0.15])
@@ -522,8 +553,16 @@ def main():
 
     x = data[0][0]
 
+    ## Load/Initialize Model
     if args.checkpoint:
-        model = DPSOM.load(Path(args.checkpoint))
+        model = DPSOM.load(
+            Path(args.checkpoint),
+            beta=args.beta,
+            gamma=args.gamma,
+            theta=args.theta,
+            dropout=args.dropout,
+            prior=args.prior,
+        )
     else:
         # Initialize model with specified parameters
         model = DPSOM(
@@ -541,7 +580,7 @@ def main():
             device=args.device,
         )
 
-    # Start training
+    ## Start training
     print(f"Starting Training on device: {args.device}")
     train_dpsom(
         model,
@@ -557,4 +596,5 @@ def main():
         log_dir=LOG_DIR / args.name,
         model_dir=args.model_dir / args.name,
         device=args.device,
+        debug=args.debug,
     )
