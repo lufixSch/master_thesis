@@ -13,18 +13,24 @@ def reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
     """
 
     # Calculate the error and average over features
-    error = np.mean(np.abs(original - reconstructed), axis=1)
+    error = np.mean(np.square(original - reconstructed), axis=1)
+
+    feature_mean = np.mean(original, axis=0)
+    mean_prediction_error = np.mean(np.square(original - feature_mean), axis=1)
+    error = np.column_stack((error, mean_prediction_error))
 
     # Create box plot of reconstruction error for each dimension
-    plt.boxplot(error.T, showfliers=False)
+    plt.boxplot(error, showfliers=False)
     plt.title("Reconstruction Error")
-    plt.xlabel("Mean Error over all Features")
-    plt.ylabel("")
+    plt.ylabel("Mean Error over all Features")
+    plt.xticks([1, 2], ["Reconstruction Error", "Mean Prediction Error"])
     plt.grid(True)
     plt.tight_layout()
 
 
-def reconstruction_sequence(original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray):
+def reconstruction_sequence(
+    original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray
+):
     """Plot original and reconstructed sequences for each feature in subplots.
 
     Args:
@@ -45,7 +51,7 @@ def reconstruction_sequence(original: np.ndarray, reconstructed: np.ndarray, mea
         # Plot original and reconstructed sequences for this feature
         axis.plot(original[:, i], label="Original", alpha=0.7)
         axis.plot(reconstructed[:, i], label="Reconstructed", alpha=0.7)
-        axis.axhline(mean[i], color='red', linestyle='--', label='Feature Mean')
+        axis.axhline(mean[i], color="red", linestyle="--", label="Feature Mean")
         axis.set_ylim(-0.1, 1.1)
         axis.set_title(f"Feature {i + 1}")
         axis.set_xlabel("Time Step")

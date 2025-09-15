@@ -8,7 +8,13 @@ import matplotlib.pyplot as plt
 
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import DPSOM
-from ..plot import som_usage, labeled_som, reconstruction_error, reconstruction_sequence, savefig
+from ..plot import (
+    som_usage,
+    labeled_som,
+    reconstruction_error,
+    reconstruction_sequence,
+    savefig,
+)
 
 BATCH_SIZE = 2000
 """Batch size for centroid calculation to reduce memory footprint"""
@@ -40,10 +46,10 @@ def display_som(
     savefig(save_dir / "som_usage.pdf")
     plt.clf()
 
-    full_score_24 = labels_flat.numpy()[:, 3]
-    print(f"Average 'full_score_24': {full_score_24.mean()}")
-    labeled_som(centroids, full_score_24, dim=model.som_dim)
-    savefig(save_dir / "som_full_score_24.pdf")
+    full_score_1 = labels_flat.numpy()[:, 0]
+    print(f"Average 'full_score_1': {full_score_1.mean()}")
+    labeled_som(centroids, full_score_1, dim=model.som_dim)
+    savefig(save_dir / "som_full_score_1.pdf")
     plt.clf()
 
 
@@ -58,14 +64,16 @@ def display_vae(save_dir: Path, model: DPSOM, input: torch.Tensor):
     savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
 
-    # Choose a random row from input and x_hat for reconstruction plot
-    idx = np.random.randint(0, input.shape[0])
-
     feature_mean = input_flat.mean(dim=1).numpy()
     x_hat = x_hat_flat.reshape(input.shape)
-    reconstruction_sequence(input.numpy()[idx], x_hat.numpy()[idx], feature_mean)
-    savefig(save_dir / "reconstructions.pdf")
-    plt.clf()
+
+    for i in range(3):
+        # Choose a random row from input and x_hat for reconstruction plot
+        idx = np.random.randint(0, input.shape[0])
+
+        reconstruction_sequence(input.numpy()[idx], x_hat.numpy()[idx], feature_mean)
+        savefig(save_dir / f"reconstructions_{i}.pdf")
+        plt.clf()
 
 
 def main():
