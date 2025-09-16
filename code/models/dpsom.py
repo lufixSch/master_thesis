@@ -465,6 +465,55 @@ class DPSOM(nn.Module):
 
         return som_loss
 
+    def som_loss_orig(
+        self, mean: torch.Tensor, log_var: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Standard SOM loss used for initialization (original but less efficient implementation)
+
+        Args:
+            mean (torch.Tensor): Latent mean tensor.
+            log_var (torch.Tensor): Latent log variance tensor.
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+                - Total loss tensor.
+                - Commitment loss tensor.
+                - SOM loss tensor.
+        """
+
+        # Sample latent embedding
+        z = self.sample(mean, log_var)
+        dist_flat = self.embedding_dist_flat(z)
+
+        k_min = dist_flat.argmin(dim=1).to(self.device)
+        k_1, k_2 = k_min // self.som_dim[0], k_min % self.som_dim[0]
+
+        # Commitment Loss
+        # Distance between latent embedding and centroid
+        embedding = self.embeddings[k_1, k_2, :]
+        commit_loss = torch.mean((z.detach() - embedding) ** 2)
+
+        # SOM Loss
+        # Average distance between latent embedding and neighbour centroids
+        embeddings_flat = self.embeddings.view(-1, self.latent_dim)
+
+        k_up = self._k_up[k_min]
+        emb_up = embeddings_flat[k_up]
+
+        k_down = self._k_down[k_min]
+        emb_down = embeddings_flat[k_down]
+
+        k_left = self._k_left[k_min]
+        emb_left = embeddings_flat[k_left]
+
+        k_right = self._k_right[k_min]
+        emb_right = embeddings_flat[k_right]
+
+        neighbours = torch.stack([emb_up, emb_down, emb_left, emb_right], dim=1)
+        som_loss = torch.mean((z.detach().unsqueeze(1) - neighbours) ** 2)
+
+        return commit_loss + som_loss, commit_loss, som_loss
+
     def som_loss(
         self, mean: torch.Tensor, log_var: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -482,8 +531,10 @@ class DPSOM(nn.Module):
         """
 
         # Sample latent embedding
-        z_ng = self.sample(mean, log_var).detach()
-        dist_flat = self.embedding_dist_flat(z_ng)
+        z = self.sample(mean, log_var)
+        dist_flat = (
+            self.embedding_dist_flat(z.detach()) / self.latent_dim
+        )  # Norm so the loss is equivalent to the original implementation
 
         # Commitment Loss
         # Distance between latent embedding and centroid
