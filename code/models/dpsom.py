@@ -58,44 +58,44 @@ class DPSOM(nn.Module):
 
     def __init__(
         self,
-        latent_dim: int = 100,
-        som_dim: tuple[int, int] = (8, 8),
-        learning_rate: float = 1e-4,
-        decay_factor: float = 0.99,
-        decay_steps: int = 1000,
-        input_length: int = 28,
-        input_channels: int = 1,
-        alpha: float = 10.0,
-        beta: float = 0.25,
-        gamma: float = 20.0,
-        theta: float = 1.0,
-        dropout: float = 0.5,
-        prior: float = 0.5,
-        max_prior: float = 1.0,
-        prior_anneal_time: int = 200,
-        prior_anneal_warmup: int = 10,
+        latent_dim: int,
+        som_dim: tuple[int, int],
+        learning_rate: float,
+        decay_factor: float,
+        decay_steps: int,
+        input_length: int,
+        input_channels: int,
+        alpha: float,
+        beta: float,
+        gamma: float,
+        theta: float,
+        dropout: float,
+        prior: float,
+        max_prior: float,
+        prior_anneal_time: int,
+        prior_anneal_warmup: int,
         device: str = "cpu",
     ):
         """Initialization method for the DPSOM model object.
         Args:
-            latent_dim (int): The dimensionality of the latent embeddings (default: 100).
-            som_dim (list): The dimensionality of the self-organizing map (default: [8,8]).
-            learning_rate (float): The learning rate for the optimization (default: 1e-4).
-            decay_factor (float): The factor for the learning rate decay (default: 0.95).
+            latent_dim (int): The dimensionality of the latent embeddings.
+            som_dim (list): The dimensionality of the self-organizing map.
+            learning_rate (float): The learning rate for the optimization.
+            decay_factor (float): The factor for the learning rate decay.
             decay_steps (int): The number of optimization steps before every learning rate
-                decay (default: 1000).
-            input_length (int): The length of the input data points (default: 28).
-            input_channels (int): The number of channels of the input data points (default: 1).
-            alpha (float): The weight for the commitment loss (default: 10.).
-            beta (float): Weight for the SOM loss (default: 20).
-            gamma (float): Weight for the KL term of the PSOM clustering loss (default: 20).
-            theta (float): Weight for the VAE loss (default: 1).
-            dropout (float): Dropout factor for the feed-forward layers of the VAE (default: 0.5).
-            prior (float): Weight of the regularization term of the ELBO (default: 0.5).
-            max_prior (float): Maximum weight of the regularization term of the ELBO (default: 1.0).
-            prior_anneal_time (int): Factor to increase `prior` during training (default: 200).
-            prior_anneal_warmup (int): Number of epochs to wait before changing `prior` (default: 10).
-            device (str): The device the model is running on (default: cpu).
+                decay.
+            input_length (int): The length of the input data points.
+            input_channels (int): The number of channels of the input data points.
+            alpha (float): The weight for the commitment loss.
+            beta (float): Weight for the SOM loss.
+            gamma (float): Weight for the KL term of the PSOM clustering loss.
+            theta (float): Weight for the VAE loss.
+            dropout (float): Dropout factor for the feed-forward layers of the VAE.
+            prior (float): Weight of the regularization term of the ELBO.
+            max_prior (float): Maximum weight of the regularization term of the ELBO.
+            prior_anneal_time (int): Factor to increase `prior` during training.
+            prior_anneal_warmup (int): Number of epochs to wait before changing `prior`.
+            device (str): The device the model is running on.
         """
 
         super(DPSOM, self).__init__()
@@ -517,7 +517,7 @@ class DPSOM(nn.Module):
     def som_loss(
         self, mean: torch.Tensor, log_var: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Standard SOM loss used for initialization
+        """Standard SOM loss used for initialization (Faster than original implementation, Training results may differ)
 
         Args:
             mean (torch.Tensor): Latent mean tensor.
@@ -532,14 +532,14 @@ class DPSOM(nn.Module):
 
         # Sample latent embedding
         z = self.sample(mean, log_var)
-        dist_flat = (
-            self.embedding_dist_flat(z.detach()) / self.latent_dim
-        )  # Norm so the loss is equivalent to the original implementation
+        dist_flat = self.embedding_dist_flat(z.detach())
 
         # Commitment Loss
         # Distance between latent embedding and centroid
         dist_min, k_min = dist_flat.min(dim=1)
-        commit_loss = dist_min.mean()
+        commit_loss = (
+            dist_min.mean() / self.latent_dim
+        )  # Norm so the loss is equivalent to the original implementation
 
         # SOM Loss
         # Average distance between latent embedding and neighbour centroids
@@ -555,7 +555,10 @@ class DPSOM(nn.Module):
         k_right = self._k_right[k_min]
         dist_right = dist_flat.gather(1, k_right.unsqueeze(1))
 
-        som_loss = torch.stack([dist_up, dist_down, dist_left, dist_right]).mean()
+        som_loss = (
+            torch.stack([dist_up, dist_down, dist_left, dist_right]).mean()
+            / self.latent_dim
+        )  # Norm so the loss is equivalent to the original implementation
 
         return commit_loss + som_loss, commit_loss, som_loss
 

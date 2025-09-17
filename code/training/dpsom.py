@@ -2,17 +2,75 @@
 Training script for DPSOM model
 """
 
+import json
 from pathlib import Path
+from argparse import ArgumentParser
+from tqdm import tqdm
+from dataclasses import asdict, dataclass
+
 import torch
 from torch.utils.data import DataLoader, random_split
 from torch.utils.tensorboard import SummaryWriter
-from tqdm import tqdm
-from argparse import ArgumentParser
 
-from .util import grad_norm, print_invalid_values
+from .util import grad_norm, print_invalid_values, torch_deterministic
 from ..models import DPSOM
 from ..data import eICURatschlabDatasetFlat
 from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
+
+
+@dataclass
+class TrainingConfig:
+    random_seed: int
+    train_split: float
+
+    latent_dim: int
+    som_dim: int
+    batch_size: int
+
+    epochs: int
+    vae_epochs: int
+    som_epochs: int
+
+    learning_rate: float
+    decay_factor: float
+    decay_steps: int
+    som_learning_rate: float
+    som_decay_factor: float
+    som_decay_steps: int
+
+    alpha: float
+    beta: float
+    gamma: float
+    theta: float
+    prior: float
+    prior_anneal_time: int
+    prior_anneal_warmup: int
+    max_prior: float
+
+    dropout: float
+
+    def save(self, path: Path, overwrite: bool = False):
+        """Save to JSON at the given path"""
+
+        with open(path, "w" if overwrite else "x") as f:
+            json.dump(asdict(self), f)
+
+    @classmethod
+    def load(cls, path: Path):
+        """Load Training config from the given JSON file"""
+
+        with open(path, "r") as f:
+            return cls(**json.load(f))
+
+    def display(self) -> str:
+        """Formatted string of the training config for logging"""
+
+        config_dict = asdict(self)
+        max_key_length = max(len(k) for k in config_dict)
+        lines = [
+            f"{k.ljust(max_key_length)}: {v}" for k, v in config_dict.items()
+        ]
+        return "\n".join(lines)
 
 
 def run_eval(
@@ -198,7 +256,9 @@ def initialize_som(
         for batch, _ in pbar:
             x = batch.to(device)
             mean, log_var = model.encode(x)
-            loss, commit_loss, som_loss = model.som_loss(mean, log_var)
+            loss, commit_loss, som_loss = model.som_loss_orig(
+                mean, log_var
+            )  # Use original implementation as faster implementation produces different results
 
             model.optimizer.zero_grad()
             loss.backward()
@@ -273,10 +333,6 @@ def train_dpsom(
 
     # Move model to device
     model.to(device)
-
-    # Create directories if they don't exist
-    log_dir.mkdir(exist_ok=True)
-    model_dir.mkdir(exist_ok=True)
 
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
@@ -450,6 +506,24 @@ def main():
         help="Device to use for model training (usually cpu or cuda)",
     )
     parser.add_argument(
+        "--from-config",
+        type=Path,
+        default=None,
+        help="Load training configuration from JSON file. All training options provided to as command line argument will be ignored",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Seed for pseudo random processes. (Default: 42)",
+    )
+    parser.add_argument(
+        "--train-split",
+        type=float,
+        default=0.85,
+        help="Percent (0 to 1) of data to use for Training (The remainder is used for validation, Default: 0.85)",
+    )
+    parser.add_argument(
         "-c",
         "--checkpoint",
         type=str,
@@ -494,7 +568,7 @@ def main():
     )
     parser.add_argument(
         "--som-decay-factor",
-        type=int,
+        type=float,
         default=0.1,
         help="Decay factor for SOM initialization",
     )
@@ -536,20 +610,68 @@ def main():
 
     args = parser.parse_args()
 
+    model_dir: Path = Path(args.model_dir) / args.name
+    log_dir: Path = LOG_DIR / args.name
+
+    # Create directories if they don't exist
+    log_dir.mkdir(exist_ok=True)
+    model_dir.mkdir(exist_ok=True)
+
+    if args.train_split > 1 or args.train_split < 0:
+        raise ValueError("--train-split needs to be between 0 and 1")
+
+    if args.from_config:
+        conf = TrainingConfig.load(args.from_config)
+    else:
+        conf = TrainingConfig(
+            random_seed=args.seed,
+            train_split=args.train_split,
+            latent_dim=args.latent_dim,
+            som_dim=args.som_dim,
+            batch_size=args.batch_size,
+            epochs=args.epochs,
+            vae_epochs=args.vae_epochs,
+            som_epochs=args.som_epochs,
+            learning_rate=args.learning_rate,
+            decay_factor=0.99,
+            decay_steps=3,
+            som_learning_rate=args.som_lr,
+            som_decay_factor=args.som_decay_factor,
+            som_decay_steps=args.som_decay_steps,
+            alpha=10,
+            beta=args.beta,
+            gamma=args.gamma,
+            theta=args.theta,
+            prior=args.prior,
+            prior_anneal_time=200,
+            prior_anneal_warmup=10,
+            max_prior=1,
+            dropout=args.dropout,
+        )
+
+    conf.save(model_dir / "training_config.json", overwrite=True)
+
+    print("Training Configuration:")
+    print("-" * 30)
+    print(conf.display())
+    print("-" * 30 + "\n")
+
     ## Torch Config
-    torch.manual_seed(42)
-    torch.use_deterministic_algorithms(True)
+    torch_deterministic(conf.random_seed)
 
     if args.debug:
         torch.autograd.set_detect_anomaly(True)
 
     ## Load and preprocess data
     print("Loading Data...")
-    data = eICURatschlabDatasetFlat(Path(args.data))
-    train_subset, val_subset = random_split(data, lengths=[0.85, 0.15])
 
-    train_loader = DataLoader(train_subset, shuffle=True, batch_size=args.batch_size)
-    val_loader = DataLoader(val_subset, shuffle=True, batch_size=args.batch_size)
+    data = eICURatschlabDatasetFlat(Path(args.data))
+    train_subset, val_subset = random_split(
+        data, lengths=[conf.train_split, 1 - conf.train_split]
+    )
+
+    train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
+    val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
 
     x = data[0][0]
 
@@ -557,26 +679,31 @@ def main():
     if args.checkpoint:
         model = DPSOM.load(
             Path(args.checkpoint),
-            beta=args.beta,
-            gamma=args.gamma,
-            theta=args.theta,
-            dropout=args.dropout,
-            prior=args.prior,
+            beta=conf.beta,
+            gamma=conf.gamma,
+            theta=conf.theta,
+            dropout=conf.dropout,
+            prior=conf.prior,
         )
     else:
         # Initialize model with specified parameters
         model = DPSOM(
-            latent_dim=args.latent_dim,
-            som_dim=(args.som_dim, args.som_dim),
-            learning_rate=args.learning_rate,
-            decay_steps=5,
+            latent_dim=conf.latent_dim,
+            som_dim=(conf.som_dim, conf.som_dim),
+            learning_rate=conf.learning_rate,
+            decay_factor=conf.decay_factor,
+            decay_steps=conf.decay_steps,
             input_channels=1,
             input_length=x.shape[0],
-            beta=args.beta,
-            gamma=args.gamma,
-            theta=args.theta,
-            dropout=args.dropout,
-            prior=args.prior,
+            alpha=conf.alpha,
+            beta=conf.beta,
+            gamma=conf.gamma,
+            theta=conf.theta,
+            dropout=conf.dropout,
+            prior=conf.prior,
+            prior_anneal_time=conf.prior_anneal_time,
+            prior_anneal_warmup=conf.prior_anneal_warmup,
+            max_prior=conf.max_prior,
             device=args.device,
         )
 
@@ -587,14 +714,14 @@ def main():
         train_loader,
         val_loader,
         args.batch_size,
-        0 if args.skip_som else args.som_epochs,
-        args.som_lr,
-        args.som_decay_factor,
-        args.som_decay_steps,
-        0 if args.skip_vae else args.vae_epochs,
-        0 if args.skip else args.epochs,
-        log_dir=LOG_DIR / args.name,
-        model_dir=args.model_dir / args.name,
+        0 if args.skip_som else conf.som_epochs,
+        conf.som_learning_rate,
+        conf.som_decay_factor,
+        conf.som_decay_steps,
+        0 if args.skip_vae else conf.vae_epochs,
+        0 if args.skip else conf.epochs,
+        log_dir=log_dir,
+        model_dir=model_dir,
         device=args.device,
         debug=args.debug,
     )
