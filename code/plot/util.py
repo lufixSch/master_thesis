@@ -2,8 +2,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 
-def savefig(dir: Path):
+def savefig(path: Path):
     """Save figure (and log save directory)"""
 
-    plt.savefig(dir)
-    print(f"Saved figure: {dir}")
+    plt.savefig(path)
+    print(f"Saved figure: {path}")

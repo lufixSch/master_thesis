@@ -1,6 +1,7 @@
 from .histogram import histograms_with_percentile
 from .som import labeled_som, som_usage
 from .reconstruction import reconstruction_error, reconstruction_sequence
+from .latent_space import latent_space_pca, latent_space_tsne
 from .util import savefig
 
 __all__ = [
@@ -10,4 +11,6 @@ __all__ = [
     "reconstruction_error",
     "reconstruction_sequence",
     "savefig",
+    "latent_space_pca",
+    "latent_space_tsne",
 ]
