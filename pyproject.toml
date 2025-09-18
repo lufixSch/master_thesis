@@ -27,6 +27,7 @@ preprocessor_ratschlab = "rlhpd.data.ratschlab_preprocessor:main"
 
 # Model training
 train_dpsom = "rlhpd.training.dpsom:main"
+train_tdpsom = "rlhpd.training.tdpsom:main"
 
 # Model/Data analysis
 benchmark_ratschlab_dpsom = "rlhpd.benchmark.ratschlab_dpsom:main"
