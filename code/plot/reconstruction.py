@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
+def reconstruction_error(original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray):
     """Plot reconstruction error between original and reconstructed data using box plots.
 
     Args:
@@ -15,8 +15,7 @@ def reconstruction_error(original: np.ndarray, reconstructed: np.ndarray):
     # Calculate the error and average over features
     error = np.mean(np.square(original - reconstructed), axis=1)
 
-    feature_mean = np.mean(original, axis=0)
-    mean_prediction_error = np.mean(np.square(original - feature_mean), axis=1)
+    mean_prediction_error = np.mean(np.square(original - mean), axis=1)
     error = np.column_stack((error, mean_prediction_error))
 
     # Create box plot of reconstruction error for each dimension
