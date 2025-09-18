@@ -2,13 +2,12 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 import torch
-import h5py
 import numpy as np
 import matplotlib.pyplot as plt
 from torch.utils.data import random_split
 
 from ..training import torch_deterministic, DPSOMTrainingConfig
-from ..data import eICURatschlabDatasetFlat
+from ..data import eICURatschlabDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import DPSOM
 from ..plot import (
@@ -22,7 +21,7 @@ from ..plot import (
 )
 from .util import savemetrics
 
-BATCH_SIZE = 2000
+BATCH_SIZE = 100
 """Batch size for centroid calculation to reduce memory footprint"""
 
 
@@ -40,7 +39,7 @@ def display_som(
     for i in range(0, val_input.shape[0], BATCH_SIZE):
         batch = val_input[i : i + BATCH_SIZE]
         batch_rows, batch_cols = model.centroid(batch)
-        batch_centroids = np.stack([batch_rows, batch_cols], axis=1)
+        batch_centroids = np.stack([batch_rows.flatten(), batch_cols.flatten()], axis=1)
         val_centroids = (
             batch_centroids
             if i == 0
@@ -55,14 +54,14 @@ def display_som(
     for i in range(0, train_input.shape[0], BATCH_SIZE):
         batch = train_input[i : i + BATCH_SIZE]
         batch_rows, batch_cols = model.centroid(batch)
-        batch_centroids = np.stack([batch_rows, batch_cols], axis=1)
+        batch_centroids = np.stack([batch_rows.flatten(), batch_cols.flatten()], axis=1)
         train_centroids = (
             batch_centroids
             if i == 0
             else np.concatenate([train_centroids, batch_centroids], axis=0)
         )
 
-    full_score_1 = train_labels.numpy()[:, 0]
+    full_score_1 = train_labels.flatten(0, 1).numpy()[:, 0]
     print(f"Average 'full_score_1': {full_score_1.mean()}")
     labeled_som(train_centroids, full_score_1, dim=model.som_dim)
     savefig(save_dir / "som_full_score_1.pdf")
@@ -84,43 +83,43 @@ def display_vae(
     ## Reconstruction Error
 
     z, _ = model.encode(val_input)
-    x_hat_flat, _ = model.decode(z)
+    x_hat, _ = model.decode(z)
 
-    reconstruction_error(val_input.numpy(), x_hat_flat.numpy())
+    train_mean = train_input.mean(dim=0).mean(dim=0).numpy()
+    reconstruction_error(
+        val_input.flatten(0, 1).numpy(), x_hat.flatten(0, 1).numpy(), train_mean
+    )
     savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
 
-    ## TODO: Find a working solution for train/val split data or find alternative
-    # feature_mean = train_input.mean(dim=1).numpy()
-    # x_hat = x_hat_flat.view(-1, time_sequence_len, val_input.shape[1])
-    # x = val_input.view(-1, time_sequence_len, val_input.shape[1])
-    #
-    # for i in range(3):
-    #     # Choose a random row from input and x_hat for reconstruction plot
-    #     idx = np.random.randint(0, val_input.shape[0])
-    #
-    #     reconstruction_sequence(
-    #         x.numpy()[idx], x_hat.numpy()[idx], feature_mean
-    #     )
-    #     savefig(save_dir / f"reconstructions_{i}.pdf")
-    #     plt.clf()
+    feature_mean = val_input.mean(dim=0).mean(dim=0).numpy()
+    for i in range(3):
+        # Choose a random row from input and x_hat for reconstruction plot
+        idx = np.random.randint(0, val_input.shape[0])
+
+        reconstruction_sequence(
+            val_input.numpy()[idx], x_hat.numpy()[idx], feature_mean
+        )
+        savefig(save_dir / f"reconstructions_{i}.pdf")
+        plt.clf()
 
     ## Latent Space
-    full_score_1 = val_labels.numpy()[:, 0]
+    full_score_1 = val_labels.flatten(0, 1).numpy()[:, 0]
+    z_flat = z.flatten(0, 1)
 
-    latent_space_pca(z.numpy(), full_score_1)
+    latent_space_pca(z_flat.numpy(), full_score_1)
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()
 
-    latent_space_tsne(z.numpy(), full_score_1, seed=random_seed)
+    latent_space_tsne(z_flat.numpy(), full_score_1, seed=random_seed)
     savefig(save_dir / "latent_space_tsne.pdf")
     plt.clf()
 
     z_metrics = {
         "z_mean": z.mean().item(),
         "z_std": z.std().item(),
-        "z_mean_per_dim": z.mean(dim=0).numpy().tolist(),
-        "z_std_per_dim": z.std(dim=0).numpy().tolist()
+        "z_mean_per_dim": z_flat.mean(dim=0).numpy().tolist(),
+        "z_std_per_dim": z_flat.std(dim=0).numpy().tolist(),
     }
     savemetrics(save_dir / "latent_space.json", z_metrics)
 
@@ -179,7 +178,7 @@ def main():
     print("Loading Data...")
 
     # Workaround to get the same train/val data as in training
-    data = eICURatschlabDatasetFlat(Path(args.data))
+    data = eICURatschlabDataset(Path(args.data))
     train_subset, val_subset = random_split(
         data, lengths=[conf.train_split, 1 - conf.train_split]
     )

@@ -2,24 +2,23 @@
 Training script for DPSOM model
 """
 
-import json
 from pathlib import Path
 from argparse import ArgumentParser
 from tqdm import tqdm
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 import torch
 from torch.utils.data import DataLoader, random_split
 from torch.utils.tensorboard import SummaryWriter
 
-from .util import grad_norm, print_invalid_values, torch_deterministic
+from .util import grad_norm, print_invalid_values, torch_deterministic, TrainingConfig
 from ..models import DPSOM
-from ..data import eICURatschlabDatasetFlat
+from ..data import eICURatschlabDataset
 from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
 
 
 @dataclass
-class TrainingConfig:
+class DPSOMTrainingConfig(TrainingConfig):
     random_seed: int
     train_split: float
 
@@ -49,29 +48,6 @@ class TrainingConfig:
 
     dropout: float
 
-    def save(self, path: Path, overwrite: bool = False):
-        """Save to JSON at the given path"""
-
-        with open(path, "w" if overwrite else "x") as f:
-            json.dump(asdict(self), f)
-
-    @classmethod
-    def load(cls, path: Path):
-        """Load Training config from the given JSON file"""
-
-        with open(path, "r") as f:
-            return cls(**json.load(f))
-
-    def display(self) -> str:
-        """Formatted string of the training config for logging"""
-
-        config_dict = asdict(self)
-        max_key_length = max(len(k) for k in config_dict)
-        lines = [
-            f"{k.ljust(max_key_length)}: {v}" for k, v in config_dict.items()
-        ]
-        return "\n".join(lines)
-
 
 def run_eval(
     name: str,
@@ -94,6 +70,7 @@ def run_eval(
 
     with torch.no_grad():
         # Compute target distribution
+        # TODO: Calculate before training epoch and pass as argument
         q_all = torch.Tensor().to(device)
         for batch, _ in val_loader:
             x = batch.to(device)
@@ -401,7 +378,7 @@ def train_dpsom(
                 _, _, _, _, z = model(x)
                 q_all = torch.concat([q_all, model.embedding_soft_assignment(z)])
 
-        target_p = model.target_distribution(q_all)
+            target_p = model.target_distribution(q_all)
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
@@ -621,9 +598,9 @@ def main():
         raise ValueError("--train-split needs to be between 0 and 1")
 
     if args.from_config:
-        conf = TrainingConfig.load(args.from_config)
+        conf = DPSOMTrainingConfig.load(args.from_config)
     else:
-        conf = TrainingConfig(
+        conf = DPSOMTrainingConfig(
             random_seed=args.seed,
             train_split=args.train_split,
             latent_dim=args.latent_dim,
@@ -665,7 +642,7 @@ def main():
     ## Load and preprocess data
     print("Loading Data...")
 
-    data = eICURatschlabDatasetFlat(Path(args.data))
+    data = eICURatschlabDataset(Path(args.data))
     train_subset, val_subset = random_split(
         data, lengths=[conf.train_split, 1 - conf.train_split]
     )
@@ -693,7 +670,7 @@ def main():
             learning_rate=conf.learning_rate,
             decay_factor=conf.decay_factor,
             decay_steps=conf.decay_steps,
-            input_channels=1,
+            input_channels=x.shape[1],
             input_length=x.shape[0],
             alpha=conf.alpha,
             beta=conf.beta,

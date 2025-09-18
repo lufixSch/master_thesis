@@ -1,3 +1,6 @@
+from dataclasses import asdict, dataclass
+import json
+from pathlib import Path
 from torch import Tensor, nn
 import torch
 
@@ -27,4 +30,33 @@ def torch_deterministic(seed: int):
 def print_invalid_values(**kwargs: Tensor):
     """Count the number of NaN and Inf values in a Tensor and print in the format: Key: NaN Count / Inf Count"""
 
-    print(", ".join(f"{key}: {val.isnan().sum()} / {val.isinf().sum()}" for key, val in kwargs.items()))
+    print(
+        ", ".join(
+            f"{key}: {val.isnan().sum()} / {val.isinf().sum()}"
+            for key, val in kwargs.items()
+        )
+    )
+
+
+@dataclass
+class TrainingConfig:
+    def save(self, path: Path, overwrite: bool = False):
+        """Save to JSON at the given path"""
+
+        with open(path, "w" if overwrite else "x") as f:
+            json.dump(asdict(self), f)
+
+    @classmethod
+    def load(cls, path: Path):
+        """Load Training config from the given JSON file"""
+
+        with open(path, "r") as f:
+            return cls(**json.load(f))
+
+    def display(self) -> str:
+        """Formatted string of the training config for logging"""
+
+        config_dict = asdict(self)
+        max_key_length = max(len(k) for k in config_dict)
+        lines = [f"{k.ljust(max_key_length)}: {v}" for k, v in config_dict.items()]
+        return "\n".join(lines)

@@ -32,15 +32,15 @@ class eICURatschlabDatasetFlat(Dataset):
         dataset = h5py.File(path, mode="r")
 
         self._data = torch.Tensor(np.array(dataset["x"]))
-        # self._data = self._data.reshape(self._data.shape[0] * self._data.shape[1], -1)
+        self._data = self._data.reshape(self._data.shape[0] * self._data.shape[1], -1)
 
         self._labels = torch.Tensor(np.array(dataset["y"]))
-        # self._labels = self._labels.reshape(
-        #    self._labels.shape[0] * self._labels.shape[1], -1
-        # )
+        self._labels = self._labels.reshape(
+            self._labels.shape[0] * self._labels.shape[1], -1
+        )
 
     def __len__(self) -> int:
         return self._data.shape[0]
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
-        return self._data[idx, -1, :], self._labels[idx, -1, :]
+        return self._data[idx], self._labels[idx]

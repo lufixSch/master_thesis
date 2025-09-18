@@ -4,51 +4,14 @@ Reproduction of DPSOM from [T-DPSOM - An Interpretable Clustering Method for Uns
 Original Code: https://github.com/ratschlab/dpsom
 """
 
-import math
 from pathlib import Path
 from typing import Self, Tuple
 import torch
 import torch.nn as nn
-import torch.distributions as D
 import torch.optim as optim
-import torch.nn.functional as F
 
 from ..const import EPSILON
-
-
-class IndependentNormal:
-    """Independent multivariate normal distribution parametrized by mean and standard deviation
-
-    NOTE: Can be initialized with multiple batches. Always assumes dim 0 to be batches.
-    """
-
-    def __init__(self, mean: torch.Tensor, std: torch.Tensor) -> None:
-        if mean.shape != std.shape:
-            raise ValueError(
-                f"Mean and Standard deviation should have the same dimensions but are instead: {mean.shape} (mean), {std.shape} (std)"
-            )
-
-        self.mean = mean
-        self.std = std
-
-    def sample(self) -> torch.Tensor:
-        """Sample from distribution with support for backpropagation"""
-
-        eps = torch.randn_like(self.std)
-        return self.mean + self.std * eps
-
-    def log_prob(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        - 0.5 ((x - mean ) ^ 2)(std ^ 2) - 0.5 log(2 pi) - log(std)
-        """
-        var = self.std**2
-        log_std = (self.std).log()
-
-        return (
-            -0.5 * ((x - self.mean) ** 2) / (var + EPSILON)
-            - 0.5 * math.log(2 * math.pi)
-            - log_std
-        )  # .sum(dim=1)
+from .distributions import IndependentNormal
 
 
 class DPSOM(nn.Module):
@@ -75,6 +38,7 @@ class DPSOM(nn.Module):
         prior_anneal_time: int,
         prior_anneal_warmup: int,
         device: str = "cpu",
+        **kwargs,  # Used to allow loading of models with deprecated parameters
     ):
         """Initialization method for the DPSOM model object.
         Args:
@@ -84,8 +48,8 @@ class DPSOM(nn.Module):
             decay_factor (float): The factor for the learning rate decay.
             decay_steps (int): The number of optimization steps before every learning rate
                 decay.
-            input_length (int): The length of the input data points.
-            input_channels (int): The number of channels of the input data points.
+            input_length (int): The length of the input sequence.
+            input_channels (int): Dimensions of each sample.
             alpha (float): The weight for the commitment loss.
             beta (float): Weight for the SOM loss.
             gamma (float): Weight for the KL term of the PSOM clustering loss.
@@ -110,6 +74,7 @@ class DPSOM(nn.Module):
 
         self.input_length = input_length
         self.input_channels = input_channels
+
         self.alpha = alpha
         self.beta = beta
         self.gamma = gamma
@@ -134,7 +99,7 @@ class DPSOM(nn.Module):
         # Define encoder and decoder
         self.encoder = nn.Sequential(
             # First Layer
-            nn.Linear(input_length * input_channels, 500),
+            nn.Linear(input_channels, 500),
             nn.LeakyReLU(),
             nn.Dropout(p=self.dropout),
             nn.BatchNorm1d(500),
@@ -169,11 +134,9 @@ class DPSOM(nn.Module):
         )
 
         self.decoder_mean = nn.Sequential(
-            nn.Linear(500, input_length * input_channels),
+            nn.Linear(500, input_channels),
         )
-        self.decoder_std = nn.Sequential(
-            nn.Linear(500, input_length * input_channels), nn.Softplus()
-        )
+        self.decoder_std = nn.Sequential(nn.Linear(500, input_channels), nn.Softplus())
 
         # Optimizer and learning rate scheduler
         self.init_optimizer()
@@ -252,11 +215,14 @@ class DPSOM(nn.Module):
                 - Latent log variance tensor.
         """
 
-        x = x.view(-1, self.input_channels * self.input_length)
+        x = x.view(-1, self.input_channels)
         h = self.encoder(x)
 
         mean, log_var = self.latent_mean(h), self.latent_logvar(h)
-        return mean, log_var
+        return (
+            mean.view(-1, self.input_length, self.latent_dim),
+            log_var.view(-1, self.input_length, self.latent_dim),
+        )
 
     def decode(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
@@ -267,9 +233,13 @@ class DPSOM(nn.Module):
                 - Distribution standard deviation.
         """
 
+        z = z.view(-1, self.latent_dim)
         h = self.decoder(z)
         mean, std = self.decoder_mean(h), self.decoder_std(h)
-        return mean, std
+        return (
+            mean.view(-1, self.input_length, self.input_channels),
+            std.view(-1, self.input_length, self.input_channels),
+        )
 
     def centroid(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Get coordinates of the centroid the input is assigned to when encoded
@@ -286,7 +256,7 @@ class DPSOM(nn.Module):
         z, _ = self.encode(x)
         dist_flat = self.embedding_dist_flat(z)
 
-        k = dist_flat.argmin(dim=1)
+        k = dist_flat.argmin(dim=-1)
         return k // self.som_dim[0], k % self.som_dim[0]
 
     def sample(self, mean: torch.Tensor, log_var: torch.Tensor) -> torch.Tensor:
@@ -320,9 +290,11 @@ class DPSOM(nn.Module):
     def embedding_dist_flat(self, z: torch.Tensor) -> torch.Tensor:
         """Calculate the distance between the centroids and a latent embedding"""
 
-        z_expanded = z.unsqueeze(1).unsqueeze(1)
-        som_expanded = self.embeddings.unsqueeze(0)
-        return torch.sum((z_expanded - som_expanded) ** 2, dim=-1).view(z.shape[0], -1)
+        z_expanded = z.unsqueeze(2).unsqueeze(2)
+        som_expanded = self.embeddings.unsqueeze(0).unsqueeze(0)
+        return torch.sum((z_expanded - som_expanded) ** 2, dim=-1).view(
+            z.shape[0], z.shape[1], -1
+        )
 
     def embedding_soft_assignment(self, z: torch.Tensor) -> torch.Tensor:
         """Calculate the soft assingments between centroids and a latent embedding"""
@@ -334,13 +306,13 @@ class DPSOM(nn.Module):
         q = (EPSILON + 1.0 / (1.0 + dist_flat / self.alpha)) ** (
             (self.alpha + 1.0) / 2.0
         )  # Add epsilon to reduce numerical instability when something is divided by q
-        return q / q.sum(dim=1, keepdim=True)
+        return q / q.sum(dim=-1, keepdim=True)
 
     def target_distribution(self, q: torch.Tensor) -> torch.Tensor:
         """Compute target T-Distribution"""
 
-        p = q**2 / q.sum(dim=0)
-        return p / p.sum(dim=1, keepdim=True)
+        p = q**2 / q.sum(dim=0, keepdim=True).sum(dim=1, keepdim=True)
+        return p / p.sum(dim=-1, keepdim=True)
 
     def vae_loss(
         self,
@@ -366,18 +338,42 @@ class DPSOM(nn.Module):
                 - KL divergence loss tensor.
         """
 
-        x = x.view(-1, self.input_length * self.input_channels)
-
         # Reconstruction loss
         dist = IndependentNormal(x_hat_mean, x_hat_std)
         log_lh_loss = -torch.mean(dist.log_prob(x))
 
         # KL divergence loss
         kl_div = (
-            -0.5 * (1 + z_log_var - z_mean.pow(2) - z_log_var.exp()).sum(dim=1)
+            -0.5 * (1 + z_log_var - z_mean.pow(2) - z_log_var.exp()).sum(dim=-1)
         ).mean()
 
         return log_lh_loss + self.prior * kl_div, log_lh_loss, kl_div
+
+    def soft_som_loss(self, q: torch.Tensor) -> torch.Tensor:
+        """Compute the Soft SOM loss.
+
+        Args:
+            q (torch.Tensor): Soft assignment distribution between data points and centroids.
+
+        Returns:
+            torch.Tensor: SOM loss value.
+        """
+
+        # Gather soft assignment of neighbours for each centroid
+        q_up = q[:, :, self._k_up]
+        q_down = q[:, :, self._k_down]
+        q_left = q[:, :, self._k_left]
+        q_right = q[:, :, self._k_right]
+
+        neighbour_assignments = torch.stack([q_up, q_down, q_left, q_right], dim=3)
+
+        # log neighbour assignment and sum all neighbours for each centroid
+        neighbour_log = torch.log(neighbour_assignments).sum(dim=3)
+
+        # multiply with center embedding assignment and sum all centroids
+        som_loss = -(q.detach() * neighbour_log).sum(dim=2).mean()
+
+        return som_loss
 
     def dpsom_loss(
         self,
@@ -407,8 +403,6 @@ class DPSOM(nn.Module):
                 - Soft SOM loss tensor.
         """
 
-        x = x.view(-1, self.input_length * self.input_channels)
-
         # Sample latent embedding
         z = self.sample(z_mean, z_log_var)
 
@@ -424,7 +418,7 @@ class DPSOM(nn.Module):
         )  # Detach so that PSOM loss doesn't influence encoder
 
         # Commitment loss
-        commit_loss = (p * torch.log(p / q)).sum(dim=1).mean()
+        commit_loss = (p * torch.log(p / q)).sum(dim=-1).mean()
 
         # SOM loss
         soft_som_loss = self.soft_som_loss(q_ng)
@@ -437,33 +431,6 @@ class DPSOM(nn.Module):
         )
 
         return loss, recon_loss, kl_div, commit_loss, soft_som_loss
-
-    def soft_som_loss(self, q: torch.Tensor) -> torch.Tensor:
-        """Compute the Soft SOM loss.
-
-        Args:
-            q (torch.Tensor): Soft assignment distribution between data points and centroids.
-
-        Returns:
-            torch.Tensor: SOM loss value.
-        """
-
-        # Gather soft assignment of neighbours for each centroid
-        # NOTE: Previous: q.gather(1, self._k_up.unsqueeze(0).unsqueeze(0))
-        q_up = q[:, self._k_up]
-        q_down = q[:, self._k_down]
-        q_left = q[:, self._k_left]
-        q_right = q[:, self._k_right]
-
-        neighbour_assignments = torch.stack([q_up, q_down, q_left, q_right], dim=2)
-
-        # log neighbour assignment and sum all neighbours for each centroid
-        neighbour_log = torch.log(neighbour_assignments).sum(dim=2)
-
-        # multiply with center embedding assignment and sum all centroids
-        som_loss = -(q.detach() * neighbour_log).sum(dim=1).mean()
-
-        return som_loss
 
     def som_loss_orig(
         self, mean: torch.Tensor, log_var: torch.Tensor
@@ -485,7 +452,7 @@ class DPSOM(nn.Module):
         z = self.sample(mean, log_var)
         dist_flat = self.embedding_dist_flat(z)
 
-        k_min = dist_flat.argmin(dim=1).to(self.device)
+        k_min = dist_flat.argmin(dim=-1).to(self.device)
         k_1, k_2 = k_min // self.som_dim[0], k_min % self.som_dim[0]
 
         # Commitment Loss
@@ -509,8 +476,8 @@ class DPSOM(nn.Module):
         k_right = self._k_right[k_min]
         emb_right = embeddings_flat[k_right]
 
-        neighbours = torch.stack([emb_up, emb_down, emb_left, emb_right], dim=1)
-        som_loss = torch.mean((z.detach().unsqueeze(1) - neighbours) ** 2)
+        neighbours = torch.stack([emb_up, emb_down, emb_left, emb_right], dim=2)
+        som_loss = torch.mean((z.detach().unsqueeze(2) - neighbours) ** 2)
 
         return commit_loss + som_loss, commit_loss, som_loss
 
@@ -536,7 +503,7 @@ class DPSOM(nn.Module):
 
         # Commitment Loss
         # Distance between latent embedding and centroid
-        dist_min, k_min = dist_flat.min(dim=1)
+        dist_min, k_min = dist_flat.min(dim=-1)
         commit_loss = (
             dist_min.mean() / self.latent_dim
         )  # Norm so the loss is equivalent to the original implementation
@@ -544,16 +511,16 @@ class DPSOM(nn.Module):
         # SOM Loss
         # Average distance between latent embedding and neighbour centroids
         k_up = self._k_up[k_min]
-        dist_up = dist_flat.gather(1, k_up.unsqueeze(1))
+        dist_up = dist_flat.gather(2, k_up.unsqueeze(2))
 
         k_down = self._k_down[k_min]
-        dist_down = dist_flat.gather(1, k_down.unsqueeze(1))
+        dist_down = dist_flat.gather(2, k_down.unsqueeze(2))
 
         k_left = self._k_left[k_min]
-        dist_left = dist_flat.gather(1, k_left.unsqueeze(1))
+        dist_left = dist_flat.gather(2, k_left.unsqueeze(2))
 
         k_right = self._k_right[k_min]
-        dist_right = dist_flat.gather(1, k_right.unsqueeze(1))
+        dist_right = dist_flat.gather(2, k_right.unsqueeze(2))
 
         som_loss = (
             torch.stack([dist_up, dist_down, dist_left, dist_right]).mean()
