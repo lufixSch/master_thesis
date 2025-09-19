@@ -8,6 +8,7 @@ dependencies = [
     "h5py>=3.14.0",
     "matplotlib>=3.10.5",
     "numpy>=2.3.2",
+    "optuna>=4.5.0",
     "pandas[hdf5]>=2.3.1",
     "parmap>=1.7.0",
     "requests>=2.32.5",
@@ -29,6 +30,8 @@ preprocessor_ratschlab = "rlhpd.data.ratschlab_preprocessor:main"
 train_vae = "rlhpd.training.vae:main"
 train_dpsom = "rlhpd.training.dpsom:main"
 train_tdpsom = "rlhpd.training.tdpsom:main"
+
+tune_vae = "rlhpd.training.vae:tune"
 
 # Model/Data analysis
 benchmark_ratschlab_dpsom = "rlhpd.benchmark.ratschlab_dpsom:main"

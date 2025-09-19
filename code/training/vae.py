@@ -1,11 +1,17 @@
 from argparse import ArgumentParser
 from dataclasses import dataclass
+from functools import partial
+import math
 from pathlib import Path
+import tempfile
+from typing import Generator
 
 import torch
 from torch.utils.data import DataLoader, random_split
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
+import optuna
+from optuna import Trial
 
 from ..data import eICURatschlabDataset
 from .util import (
@@ -65,13 +71,13 @@ class LinearKLScheduler:
 
 def train_vae(
     conf: dict | VaeTrainingConfig,
-    model_path: Path,
     train_loader: DataLoader,
     val_loader: DataLoader,
     writer: SummaryWriter,
-    device: str,
+    model_path: Path,
+    device: str = "cpu",
     debug: bool = False,
-):
+) -> Generator[tuple[tuple[int, float], tuple[int, float]], None, None]:
     if isinstance(conf, dict):
         conf = VaeTrainingConfig(**conf)
 
@@ -96,6 +102,9 @@ def train_vae(
     kl_scheduler = LinearKLScheduler(
         m=1 / conf.kl_anneal_time, warmup=conf.kl_anneal_warmup, max=conf.kl_weight_max
     )
+
+    best_train_loss: tuple[int, float] = (0, math.inf)
+    best_val_loss: tuple[int, float] = (0, math.inf)
 
     loss_titles = ["Total Loss", "Reconstruction Loss", "KL Loss"]
     for epoch in range(1, conf.epochs + 1):
@@ -147,7 +156,12 @@ def train_vae(
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"Train/{name}", loss_sum / batch_cnt, epoch)
 
-        print(f"Train Loss: {loss_sums[0] / batch_cnt:.4f}")
+        avg_train_loss = loss_sums[0] / batch_cnt
+
+        if avg_train_loss <= best_train_loss[1]:
+            best_train_loss = (epoch, avg_train_loss)
+
+        print(f"Train Loss: {avg_train_loss:.4f}")
 
         ## Validation phase
         model.eval()
@@ -178,7 +192,12 @@ def train_vae(
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"Val/{name}", loss_sum / batch_cnt, epoch)
 
-        print(f"Val Loss: {loss_sums[0] / batch_cnt:.4f}")
+        avg_val_loss = loss_sums[0] / batch_cnt
+
+        if avg_val_loss <= best_val_loss[1]:
+            best_val_loss = (epoch, avg_val_loss)
+
+        print(f"Val Loss: {avg_val_loss:.4f}")
 
         # Save model checkpoint
         if epoch % 10 == 0:
@@ -191,9 +210,16 @@ def train_vae(
                 },
             )
 
+        yield ((epoch, avg_train_loss), (epoch, avg_val_loss))
+
     model.save(
         model_path / "final.pth",
     )
+
+    print(f"Best Train Loss: {best_train_loss[1]:.4f} (Epoch: {best_train_loss[0]})")
+    print(f"Best Val Loss: {best_val_loss[1]:.4f} (Epoch: {best_val_loss[0]})")
+
+    yield best_train_loss, best_val_loss
 
 
 def main():
@@ -369,13 +395,149 @@ def main():
     print(f"Starting Training on device: {args.device}")
     train_vae(
         conf,
-        model_dir,
         train_loader,
         val_loader,
         writer,
+        model_path=model_dir,
         device=args.device,
         debug=args.debug,
     )
 
+
 def tune():
     parser = ArgumentParser(description="Tune Hyperparameters with RayTune")
+
+    parser.add_argument("name", help="Name of the Model (for checkpoint saving)")
+
+    parser.add_argument(
+        "--data",
+        type=str,
+        default=DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5",
+        help="Path to the preprocessed eICU data",
+    )
+    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "tune" / "vae")
+    parser.add_argument(
+        "-d",
+        "--device",
+        type=str,
+        default=torch.accelerator.current_accelerator(),
+        help="Device to use for model training (usually cpu or cuda)",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Seed for pseudo random processes. (Default: 42)",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debugging (Verbose logging, Autograd anomaly detection)",
+    )
+    parser.add_argument("--trials", type=int, default=10, help="Number of trials")
+    parser.add_argument("--jobs", type=int, default=1, help="Number of parallel runs")
+
+    parser.add_argument(
+        "--train-split",
+        type=float,
+        default=0.85,
+        help="Percent (0 to 1) of data to use for Training (The remainder is used for validation, Default: 0.85)",
+    )
+    parser.add_argument(
+        "--epochs", type=int, default=100, help="Number of epochs for joint training"
+    )
+    parser.add_argument(
+        "--batch-size", type=int, default=300, help="Batch size for training"
+    )
+
+    args = parser.parse_args()
+
+    model_dir: Path = Path(args.model_dir) / args.name
+    log_dir: Path = LOG_DIR / "tune" / "vae" / args.name
+
+    if args.train_split > 1 or args.train_split < 0:
+        raise ValueError("--train-split needs to be between 0 and 1")
+
+    ## Torch Config
+    torch_deterministic(args.seed)
+
+    if args.debug:
+        torch.autograd.set_detect_anomaly(True)
+
+    ## Load and preprocess data
+    print("Loading Data...")
+
+    data = eICURatschlabDataset(args.data)
+    train_subset, val_subset = random_split(
+        data, lengths=[args.train_split, 1 - args.train_split]
+    )
+
+    train_loader = DataLoader(train_subset, shuffle=True, batch_size=args.batch_size)
+    val_loader = DataLoader(val_subset, shuffle=True, batch_size=args.batch_size)
+
+    # Setup Parameter Tuning
+    def tuner(trial: Trial, model_dir: Path, log_dir: Path):
+        conf = VaeTrainingConfig(
+            latent_dim=trial.suggest_categorical("latent_dim", [30, 50, 100]),
+            layer_dims=[2000, 500, 500],
+            learning_rate=trial.suggest_float("learning_rate", 1e-5, 1e-3, log=True),
+            decay_factor=0.9,  # trial.suggest_float("decay_factor", 0.9, 0.999),
+            decay_steps=4,  # trial.suggest_categorical("decay_steps", [1, 4, 8]),
+            kl_weight=trial.suggest_float("kl_weight", 1e-6, 1e-1, log=True),
+            kl_weight_max=1.0,  # trial.suggest_float("kl_weight_max", 0.5, 1.0),
+            kl_anneal_time=200,  # trial.suggest_categorical("kl_anneal_time", [100, 200, 300]),
+            kl_anneal_warmup=10,  # trial.suggest_categorical("kl_anneal_warmup", [5, 10, 20]),
+            dropout=trial.suggest_float("dropout", 0.2, 0.7),
+            batch_size=trial.suggest_categorical("batch_size", [100, 300, 400]),
+            epochs=args.epochs,
+            train_split=args.train_split,
+            random_seed=args.seed,
+        )
+
+        id = trial.number
+        model_dir = model_dir / f"trial_{id}"
+        log_dir = log_dir / f"trial_{id}"
+
+        # Create directories if they don't exist
+        log_dir.mkdir(parents=True, exist_ok=True)
+        model_dir.mkdir(parents=True, exist_ok=True)
+
+        # Initialize Tensor Board Writer
+        writer = SummaryWriter(log_dir)
+
+        val_loss = (0, math.inf)
+        for _, val_loss in train_vae(
+            conf,
+            train_loader,
+            val_loader,
+            writer,
+            model_path=model_dir,
+            device=args.device,
+            debug=False,
+        ):
+            trial.report(val_loss[1], val_loss[0])
+
+            if trial.should_prune():
+                raise optuna.exceptions.TrialPruned()
+
+        return val_loss[1]
+
+    study = optuna.create_study(study_name=args.name)
+
+    try:
+        study.optimize(
+            partial(tuner, model_dir=model_dir, log_dir=log_dir),
+            n_trials=args.trials,
+            n_jobs=args.jobs,
+        )
+    except KeyboardInterrupt:
+        pass
+
+    # Print best config
+    trial = study.best_trial
+    params = study.best_params
+    max_key_length = max(len(k) for k in params)
+    lines = [f"{k.ljust(max_key_length)}: {v}" for k, v in params.items()]
+
+    print(f"Best Trial: {trial.number}")
+    print("\n".join(lines))
