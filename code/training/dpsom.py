@@ -19,9 +19,6 @@ from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
 
 @dataclass
 class DPSOMTrainingConfig(TrainingConfig):
-    random_seed: int
-    train_split: float
-
     latent_dim: int
     som_dim: int
     batch_size: int

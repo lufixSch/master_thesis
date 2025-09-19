@@ -310,7 +310,7 @@ class TDPSOM(nn.Module):
         )  # Detach so that PSOM loss doesn't influence encoder
 
         # Commitment loss
-        commit_loss = (p * torch.log(p / q)).sum(dim=1).mean()
+        commit_loss = (p * torch.log(p / q)).sum(dim=-1).mean()
 
         # Soft SOM loss
         soft_som_loss = self.soft_som_loss(q_ng)

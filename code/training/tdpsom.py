@@ -421,7 +421,7 @@ def train_tdpsom(
 
             if debug:
                 print(
-                    f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}, Commit: {commit_loss}, SOM: {som_loss}"
+                    f"Loss: {loss}, Recon: {recon_loss}, KL: {kl_loss}, Commit: {commit_loss}, SOM: {som_loss}, Smoothness: {smoothness_loss}"
                 )
 
             if loss.isinf().any() or loss.isnan().any():
