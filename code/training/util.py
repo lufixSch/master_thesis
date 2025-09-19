@@ -1,6 +1,7 @@
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
+from typing import Iterable
 from torch import Tensor, nn
 import torch
 
@@ -38,8 +39,20 @@ def print_invalid_values(**kwargs: Tensor):
     )
 
 
+def print_losses(names: Iterable[str], values: Iterable[Tensor]):
+    """Print all losses with the corresponding Name"""
+
+    print(", ".join(f"{name}: {loss.item()}" for name, loss in zip(names, values)))
+
+
 @dataclass
 class TrainingConfig:
+    random_seed: int
+    train_split: float
+
+    batch_size: int
+    epochs: int
+
     def save(self, path: Path, overwrite: bool = False):
         """Save to JSON at the given path"""
 

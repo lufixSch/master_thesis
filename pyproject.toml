@@ -26,11 +26,13 @@ preprocessor = "rlhpd.data.preprocessor:main"
 preprocessor_ratschlab = "rlhpd.data.ratschlab_preprocessor:main"
 
 # Model training
+train_vae = "rlhpd.training.vae:main"
 train_dpsom = "rlhpd.training.dpsom:main"
 train_tdpsom = "rlhpd.training.tdpsom:main"
 
 # Model/Data analysis
 benchmark_ratschlab_dpsom = "rlhpd.benchmark.ratschlab_dpsom:main"
+benchmark_ratschlab_tdpsom = "rlhpd.benchmark.ratschlab_tdpsom:main"
 
 [project.optional-dependencies]
 cuda = ["torch==2.7.1+cu128"]
