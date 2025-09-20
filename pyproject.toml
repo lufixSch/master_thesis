@@ -36,6 +36,7 @@ tune_vae = "rlhpd.training.vae:tune"
 # Model/Data analysis
 benchmark_ratschlab_dpsom = "rlhpd.benchmark.ratschlab_dpsom:main"
 benchmark_ratschlab_tdpsom = "rlhpd.benchmark.ratschlab_tdpsom:main"
+benchmark_vae = "rlhpd.benchmark.vae:main"
 
 [project.optional-dependencies]
 cuda = ["torch==2.7.1+cu128"]

@@ -11,4 +11,4 @@ LOG_DIR = PROJECT_DIR / "logs"
 PLOT_DIR = PROJECT_DIR / "plots"
 
 # Fuzz factor for numeric expressions
-EPSILON = 1e-7
+EPSILON = 1e-10

@@ -5,6 +5,7 @@ import torch
 
 from .distributions import IndependentNormal
 
+from torch.distributions import Normal
 
 class VAE(nn.Module):
     """Variational Autoencoder Module"""
@@ -165,13 +166,10 @@ class VAE(nn.Module):
 
         # KL divergence loss
         kl_div = (
-            self.kl_weight
-            * (
-                -0.5 * (1 + z_log_var - z_mean.pow(2) - z_log_var.exp()).sum(dim=-1)
-            ).mean()
-        )
+            -0.5 * (1 + z_log_var - z_mean.pow(2) - torch.exp(z_log_var)).sum(dim=-1)
+        ).mean()
 
-        return log_lh_loss + kl_div, log_lh_loss, kl_div
+        return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
 
     def save(self, path: Path, training_state: dict = {}):
         """Save model to the given path"""

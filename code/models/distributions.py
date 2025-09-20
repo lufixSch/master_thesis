@@ -7,7 +7,7 @@ from ..const import EPSILON
 class IndependentNormal:
     """Independent multivariate normal distribution parametrized by mean and standard deviation
 
-    NOTE: Can be initialized with multiple batches. Always assumes dim 0 to be batches.
+    NOTE: Can be initialized with multiple batches. Always assumes dim -1 to be the dimensions of the distribution.
     """
 
     def __init__(self, mean: torch.Tensor, std: torch.Tensor) -> None:
@@ -30,10 +30,10 @@ class IndependentNormal:
         - 0.5 ((x - mean ) ^ 2)(std ^ 2) - 0.5 log(2 pi) - log(std)
         """
         var = self.std**2
-        log_std = (self.std).log()
+        log_std = (self.std + EPSILON).log()
 
         return (
-            -0.5 * ((x - self.mean) ** 2) / (var + EPSILON)
+            - 0.5 * ((x - self.mean) ** 2) / (var + EPSILON)
             - 0.5 * math.log(2 * math.pi)
             - log_std
-        )  # .sum(dim=1)
+        ) # .sum(dim=-1)

@@ -10,10 +10,10 @@ from ..const import DATA_DIR
 class eICURatschlabDataset(Dataset):
     """Dataset for loading eICU data from Ratschlab preprocessing (original DPSOM paper) for training"""
 
-    def __init__(self, path: Path = DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5"):
+    def __init__(self, path: Path = DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5", first_n: int | None = None):
         dataset = h5py.File(path, mode="r")
-        self._data = torch.Tensor(np.array(dataset["x"]))
-        self._labels = torch.Tensor(np.array(dataset["y"]))
+        self._data = torch.Tensor(np.array(dataset["x"]))[:(first_n or -1)]
+        self._labels = torch.Tensor(np.array(dataset["y"]))[:(first_n or -1)]
 
     def __len__(self) -> int:
         return self._data.shape[0]

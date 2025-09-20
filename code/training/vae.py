@@ -1,10 +1,12 @@
+import sys
+import json
+import math
 from argparse import ArgumentParser
 from dataclasses import dataclass
 from functools import partial
-import math
 from pathlib import Path
-import tempfile
 from typing import Generator
+from random import randint
 
 import torch
 from torch.utils.data import DataLoader, random_split
@@ -39,6 +41,8 @@ class VaeTrainingConfig(TrainingConfig):
     kl_anneal_time: int
     kl_anneal_warmup: int
     dropout: float
+
+    max_gradient: float | None = None
 
 
 class LinearKLScheduler:
@@ -77,7 +81,8 @@ def train_vae(
     model_path: Path,
     device: str = "cpu",
     debug: bool = False,
-) -> Generator[tuple[tuple[int, float], tuple[int, float]], None, None]:
+    tuner: Trial | None = None,
+) -> tuple[tuple[int, float], tuple[int, float]]:
     if isinstance(conf, dict):
         conf = VaeTrainingConfig(**conf)
 
@@ -139,6 +144,11 @@ def train_vae(
 
             optimizer.zero_grad()
             loss.backward()
+
+            if conf.max_gradient:
+                torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), max_norm=conf.max_gradient
+                )
 
             if debug:
                 print(f"Gradient: {grad_norm(model)}")
@@ -210,7 +220,11 @@ def train_vae(
                 },
             )
 
-        yield ((epoch, avg_train_loss), (epoch, avg_val_loss))
+        if tuner:
+            tuner.report(avg_val_loss, epoch)
+
+            if tuner.should_prune():
+                raise optuna.exceptions.TrialPruned()
 
     model.save(
         model_path / "final.pth",
@@ -219,7 +233,7 @@ def train_vae(
     print(f"Best Train Loss: {best_train_loss[1]:.4f} (Epoch: {best_train_loss[0]})")
     print(f"Best Val Loss: {best_val_loss[1]:.4f} (Epoch: {best_val_loss[0]})")
 
-    yield best_train_loss, best_val_loss
+    return best_train_loss, best_val_loss
 
 
 def main():
@@ -250,8 +264,8 @@ def main():
     parser.add_argument(
         "--seed",
         type=int,
-        default=42,
-        help="Seed for pseudo random processes. (Default: 42)",
+        default=randint(0, sys.maxsize * 2 + 1),
+        help="Seed for pseudo random processes. (Default: Random)",
     )
     parser.add_argument(
         "--debug",
@@ -270,6 +284,9 @@ def main():
     )
     parser.add_argument(
         "--batch-size", type=int, default=300, help="Batch size for training"
+    )
+    parser.add_argument(
+        "--max-gradient", type=float, help="Max gradient value for gradient clipping"
     )
 
     parser.add_argument(
@@ -349,6 +366,7 @@ def main():
         conf = VaeTrainingConfig.load(args.from_config)
     else:
         conf = VaeTrainingConfig(
+            max_gradient=args.max_gradient,
             random_seed=args.seed,
             train_split=args.train_split,
             epochs=args.epochs,
@@ -478,17 +496,18 @@ def tune():
     # Setup Parameter Tuning
     def tuner(trial: Trial, model_dir: Path, log_dir: Path):
         conf = VaeTrainingConfig(
+            max_gradient=trial.suggest_float("max_gradient", 0.5, 1.5),
             latent_dim=trial.suggest_categorical("latent_dim", [30, 50, 100]),
             layer_dims=[2000, 500, 500],
-            learning_rate=trial.suggest_float("learning_rate", 1e-5, 1e-3, log=True),
-            decay_factor=0.9,  # trial.suggest_float("decay_factor", 0.9, 0.999),
-            decay_steps=4,  # trial.suggest_categorical("decay_steps", [1, 4, 8]),
-            kl_weight=trial.suggest_float("kl_weight", 1e-6, 1e-1, log=True),
-            kl_weight_max=1.0,  # trial.suggest_float("kl_weight_max", 0.5, 1.0),
-            kl_anneal_time=200,  # trial.suggest_categorical("kl_anneal_time", [100, 200, 300]),
-            kl_anneal_warmup=10,  # trial.suggest_categorical("kl_anneal_warmup", [5, 10, 20]),
-            dropout=trial.suggest_float("dropout", 0.2, 0.7),
-            batch_size=trial.suggest_categorical("batch_size", [100, 300, 400]),
+            learning_rate=trial.suggest_float("learning_rate", 1e-4, 1e-3),
+            decay_factor=trial.suggest_float("decay_factor", 0.9, 0.999),
+            decay_steps=trial.suggest_int("decay_steps", 1, 10),
+            kl_weight=trial.suggest_float("kl_weight", 1e-7, 1e-2, log=True),
+            kl_weight_max=trial.suggest_float("kl_weight_max", 0.5, 1.0),
+            kl_anneal_time=trial.suggest_int("kl_anneal_time", 50, 300),
+            kl_anneal_warmup=trial.suggest_categorical("kl_anneal_warmup", [5, 10, 20]),
+            dropout=0.3,  # trial.suggest_float("dropout", 0.2, 0.7),
+            batch_size=300,  # trial.suggest_categorical("batch_size", [100, 300, 400]),
             epochs=args.epochs,
             train_split=args.train_split,
             random_seed=args.seed,
@@ -505,8 +524,7 @@ def tune():
         # Initialize Tensor Board Writer
         writer = SummaryWriter(log_dir)
 
-        val_loss = (0, math.inf)
-        for _, val_loss in train_vae(
+        _, val_loss = train_vae(
             conf,
             train_loader,
             val_loader,
@@ -514,11 +532,7 @@ def tune():
             model_path=model_dir,
             device=args.device,
             debug=False,
-        ):
-            trial.report(val_loss[1], val_loss[0])
-
-            if trial.should_prune():
-                raise optuna.exceptions.TrialPruned()
+        )
 
         return val_loss[1]
 
@@ -532,6 +546,15 @@ def tune():
         )
     except KeyboardInterrupt:
         pass
+
+    # Save all configs
+    all_trials = {
+        trial.number: {"loss": trial.values, "parameters": trial.params}
+        for trial in sorted(study.trials, key=lambda t: t.value or 0.0)
+    }
+
+    with open(model_dir / "trials.json", mode="w") as f:
+        json.dump(all_trials, f, indent=2)
 
     # Print best config
     trial = study.best_trial
