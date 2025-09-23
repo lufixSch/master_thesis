@@ -19,7 +19,6 @@ from .util import (
     TrainingConfig,
     grad_norm,
     print_invalid_values,
-    has_invalid_values,
     torch_deterministic,
     print_losses,
 )
@@ -74,18 +73,15 @@ class LinearKLScheduler:
 
 
 def train_vae(
-    conf: dict | VaeTrainingConfig,
+    conf: VaeTrainingConfig,
     train_loader: DataLoader,
     val_loader: DataLoader,
     writer: SummaryWriter,
-    model_path: Path,
+    model_dir: Path,
     device: str = "cpu",
     debug: bool = False,
     tuner: Trial | None = None,
 ) -> tuple[tuple[int, float], tuple[int, float]]:
-    if isinstance(conf, dict):
-        conf = VaeTrainingConfig(**conf)
-
     data_shape = train_loader.dataset[0][0].shape
 
     model = VAE(
@@ -226,7 +222,7 @@ def train_vae(
         # Save model checkpoint
         if epoch % 10 == 0:
             model.save(
-                model_path / f"epoch_{epoch}.pth",
+                model_dir / f"epoch_{epoch}.pth",
                 training_state={
                     "epoch": epoch,
                     "kl_weight": model.kl_weight,
@@ -241,7 +237,7 @@ def train_vae(
                 raise optuna.exceptions.TrialPruned()
 
     model.save(
-        model_path / "final.pth",
+        model_dir / "final.pth",
     )
 
     print(f"Best Train Loss: {best_train_loss[1]:.4f} (Epoch: {best_train_loss[0]})")
@@ -331,7 +327,7 @@ def main():
     parser.add_argument(
         "--kl-weight",
         type=float,
-        default=1e-5,
+        default=1e-7,
         help="Initial weight of the regularization part in the ELBO loss",
     )
     parser.add_argument(
@@ -430,7 +426,7 @@ def main():
         train_loader,
         val_loader,
         writer,
-        model_path=model_dir,
+        model_dir=model_dir,
         device=args.device,
         debug=args.debug,
     )
@@ -543,7 +539,7 @@ def tune():
             train_loader,
             val_loader,
             writer,
-            model_path=model_dir,
+            model_dir=model_dir,
             device=args.device,
             debug=False,
         )

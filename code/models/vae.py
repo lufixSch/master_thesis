@@ -57,7 +57,7 @@ class VAE(nn.Module):
                     nn.Linear(current_dim, dim),
                     nn.LeakyReLU(),
                     nn.Dropout(dropout),
-                    #nn.BatchNorm1d(dim),
+                    # nn.BatchNorm1d(dim),
                 )
             )
             current_dim = dim
@@ -74,7 +74,7 @@ class VAE(nn.Module):
                 nn.Sequential(
                     nn.Linear(current_dim, dim),
                     nn.LeakyReLU(),
-                    #nn.BatchNorm1d(dim),
+                    # nn.BatchNorm1d(dim),
                 )
             )
             current_dim = dim
@@ -110,17 +110,19 @@ class VAE(nn.Module):
                 - Distribution log variance.
         """
 
-        z = z.view(-1, self.latent_dim).clamp(
-            min=-1e10, max=1e10
-        )  # Clamp large values because otherwise decoder can produce NaN values
+        z = z.view(-1, self.latent_dim)  # .clamp(
+        # min=-1e10, max=1e10
+        # )  # Clamp large values because otherwise decoder can produce NaN values
 
         h = self.decoder(z)
         mean, log_var = self.decoder_mean(h), self.decoder_log_var(h)
 
-        # Upper bound for log_var (to prevent just learning arbitrary high variance)
+        # Soft Upper and lower bound for log_var (to prevent just learning arbitrary high variance and getting stuck at 0/+inf)
         # TODO: Make upper bound a hyperparameter
-        # log_var = -softplus(-log_var)
-        log_var = torch.clamp(log_var, min=-1e2, max=1e2)
+        log_var = (
+            softplus((10.0 - softplus(10.0 - log_var)) + 100.0) - 100.0
+        )  # .clamp(min=-1e2)
+        # log_var = torch.clamp(log_var, min=-1e2, max=1e2)
 
         return (
             mean.view(-1, self.input_length, self.input_channels),
