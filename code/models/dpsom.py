@@ -8,10 +8,9 @@ from pathlib import Path
 from typing import Self, Tuple
 import torch
 import torch.nn as nn
-import torch.optim as optim
 
 from ..const import EPSILON
-from .distributions import IndependentNormal
+from .vae import VAE
 
 
 class DPSOM(nn.Module):
@@ -23,9 +22,6 @@ class DPSOM(nn.Module):
         self,
         latent_dim: int,
         som_dim: tuple[int, int],
-        learning_rate: float,
-        decay_factor: float,
-        decay_steps: int,
         input_length: int,
         input_channels: int,
         alpha: float,
@@ -33,10 +29,7 @@ class DPSOM(nn.Module):
         gamma: float,
         theta: float,
         dropout: float,
-        prior: float,
-        max_prior: float,
-        prior_anneal_time: int,
-        prior_anneal_warmup: int,
+        kl_weight: float,
         device: str = "cpu",
         **kwargs,  # Used to allow loading of models with deprecated parameters
     ):
@@ -44,10 +37,6 @@ class DPSOM(nn.Module):
         Args:
             latent_dim (int): The dimensionality of the latent embeddings.
             som_dim (list): The dimensionality of the self-organizing map.
-            learning_rate (float): The learning rate for the optimization.
-            decay_factor (float): The factor for the learning rate decay.
-            decay_steps (int): The number of optimization steps before every learning rate
-                decay.
             input_length (int): The length of the input sequence.
             input_channels (int): Dimensions of each sample.
             alpha (float): The weight for the commitment loss.
@@ -55,10 +44,7 @@ class DPSOM(nn.Module):
             gamma (float): Weight for the KL term of the PSOM clustering loss.
             theta (float): Weight for the VAE loss.
             dropout (float): Dropout factor for the feed-forward layers of the VAE.
-            prior (float): Weight of the regularization term of the ELBO.
-            max_prior (float): Maximum weight of the regularization term of the ELBO.
-            prior_anneal_time (int): Factor to increase `prior` during training.
-            prior_anneal_warmup (int): Number of epochs to wait before changing `prior`.
+            kl_weight (float): Weight of the regularization term of the ELBO.
             device (str): The device the model is running on.
         """
 
@@ -68,9 +54,6 @@ class DPSOM(nn.Module):
 
         self.latent_dim = latent_dim
         self.som_dim = som_dim
-        self.learning_rate = learning_rate
-        self.decay_factor = decay_factor
-        self.decay_steps = decay_steps
 
         self.input_length = input_length
         self.input_channels = input_channels
@@ -81,65 +64,23 @@ class DPSOM(nn.Module):
         self.theta = theta
         self.dropout = dropout
 
-        self.prior = prior
-        self.max_prior = max_prior
-        self.prior_anneal_time = prior_anneal_time
-        self.prior_anneal_warmup = prior_anneal_warmup
-
-        self._initial_factors = {"prior": prior}
-        """Saves initial values for loss factors in case the training state gets reset.
-
-        See `step(reset=True)`
-        """
-
         # Initialize the SOM embeddings
         self.embeddings = nn.Parameter(torch.Tensor(som_dim[0], som_dim[1], latent_dim))
         nn.init.trunc_normal_(self.embeddings, std=0.05)
 
         # Define encoder and decoder
-        self.encoder = nn.Sequential(
-            # First Layer
-            nn.Linear(input_channels, 500),
-            nn.LeakyReLU(),
-            nn.Dropout(p=self.dropout),
-            nn.BatchNorm1d(500),
-            # Second Layer
-            nn.Linear(500, 500),
-            nn.LeakyReLU(),
-            nn.Dropout(p=self.dropout),
-            nn.BatchNorm1d(500),
-            # Third Layer
-            nn.Linear(500, 2000),
-            nn.BatchNorm1d(2000),
-            nn.LeakyReLU(),
-            nn.Dropout(p=self.dropout),
+        self.vae = VAE(
+            input_length,
+            input_channels,
+            latent_dim,
+            [500, 500, 2000],
+            kl_weight,
+            dropout,
+            device,
         )
-
-        self.latent_mean = nn.Linear(2000, self.latent_dim)
-        self.latent_logvar = nn.Linear(2000, self.latent_dim)
-
-        self.decoder = nn.Sequential(
-            # Input Layer
-            nn.Linear(self.latent_dim, 2000),
-            nn.LeakyReLU(),
-            nn.BatchNorm1d(2000),
-            # Third Layer
-            nn.Linear(2000, 500),
-            nn.LeakyReLU(),
-            nn.BatchNorm1d(500),
-            # Second Layer
-            nn.Linear(500, 500),
-            nn.LeakyReLU(),
-            nn.BatchNorm1d(500),
-        )
-
-        self.decoder_mean = nn.Sequential(
-            nn.Linear(500, input_channels),
-        )
-        self.decoder_std = nn.Sequential(nn.Linear(500, input_channels), nn.Softplus())
-
-        # Optimizer and learning rate scheduler
-        self.init_optimizer()
+        self.encode = self.vae.encode
+        self.decode = self.vae.decode
+        self.vae_loss = self.vae.loss
 
         k = torch.arange(0, self.som_dim[0] * self.som_dim[1])
 
@@ -168,78 +109,13 @@ class DPSOM(nn.Module):
         self._k_right = (k_1 * self.som_dim[0] + k2_right).long().to(device)
         self._k_left = (k_1 * self.som_dim[0] + k2_left).long().to(device)
 
-    def init_optimizer(
-        self,
-        learning_rate: float | None = None,
-        decay_steps: int | None = None,
-        decay_factor: float | None = None,
-    ):
-        """Uses the hyperparameters given during model creation to (re-)initialize optimizer and scheduler
+    @property
+    def kl_weight(self):
+        return self.vae.kl_weight
 
-        Arguments can be used to overwrite the default. If none is provided defaults from model initialization are used.
-        """
-
-        self.optimizer = optim.Adam(
-            self.parameters(), lr=learning_rate or self.learning_rate
-        )
-        self.scheduler = optim.lr_scheduler.StepLR(
-            self.optimizer,
-            step_size=decay_steps or self.decay_steps,
-            gamma=decay_factor or self.decay_factor,
-        )
-
-    def step(self, reset: bool = False):
-        """Step for internal changes to loss factors and similar. Run once per epoch.
-
-        NOTE: Manual calling of `optimizer.step()` and `scheduler.step()` is still required
-        """
-
-        if reset:
-            self._epochs = 0
-            self.prior = self._initial_factors["prior"]
-        else:
-            self._epochs += 1
-
-        if self._epochs > self.prior_anneal_warmup:
-            self.prior += min(1.0 / self.prior_anneal_time, self.max_prior)
-
-    def encode(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Encoder that returns parameters of latent distribution.
-
-        Args:
-            x (torch.Tensor): Input tensor in original dimensions.
-
-        Returns:
-            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
-                - Latent mean tensor.
-                - Latent log variance tensor.
-        """
-
-        x = x.view(-1, self.input_channels)
-        h = self.encoder(x)
-
-        mean, log_var = self.latent_mean(h), self.latent_logvar(h)
-        return (
-            mean.view(-1, self.input_length, self.latent_dim),
-            log_var.view(-1, self.input_length, self.latent_dim),
-        )
-
-    def decode(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
-
-        Returns:
-            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
-                - Distribution mean.
-                - Distribution standard deviation.
-        """
-
-        z = z.view(-1, self.latent_dim)
-        h = self.decoder(z)
-        mean, std = self.decoder_mean(h), self.decoder_std(h)
-        return (
-            mean.view(-1, self.input_length, self.input_channels),
-            std.view(-1, self.input_length, self.input_channels),
-        )
+    @kl_weight.setter
+    def kl_weight(self, value: float):
+        self.vae.kl_weight = value
 
     def centroid(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Get coordinates of the centroid the input is assigned to when encoded
@@ -313,41 +189,6 @@ class DPSOM(nn.Module):
 
         p = q**2 / q.sum(dim=0, keepdim=True).sum(dim=1, keepdim=True)
         return p / p.sum(dim=-1, keepdim=True)
-
-    def vae_loss(
-        self,
-        x: torch.Tensor,
-        x_hat_mean: torch.Tensor,
-        x_hat_std: torch.Tensor,
-        z_mean: torch.Tensor,
-        z_log_var: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Calculate the ELBO loss for the VAE.
-
-        Args:
-            x (torch.Tensor): Input tensor in original dimensions.
-            x_hat_mean (torch.Tensor): Reconstructed input mean tensor.
-            x_hat_log_var (torch.Tensor): Reconstructed input standard deviation tensor.
-            z_mean (torch.Tensor): Latent mean tensor.
-            z_log_var (torch.Tensor): Latent log variance tensor.
-
-        Returns:
-            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - Total ELBO loss tensor.
-                - Reconstruction loss tensor.
-                - KL divergence loss tensor.
-        """
-
-        # Reconstruction loss
-        dist = IndependentNormal(x_hat_mean, x_hat_std)
-        log_lh_loss = -torch.mean(dist.log_prob(x))
-
-        # KL divergence loss
-        kl_div = (
-            -0.5 * (1 + z_log_var - z_mean.pow(2) - z_log_var.exp()).sum(dim=-1)
-        ).mean()
-
-        return log_lh_loss + self.prior * kl_div, log_lh_loss, kl_div
 
     def soft_som_loss(self, q: torch.Tensor) -> torch.Tensor:
         """Compute the Soft SOM loss.
@@ -529,36 +370,31 @@ class DPSOM(nn.Module):
 
         return commit_loss + som_loss, commit_loss, som_loss
 
-    def save(self, path: Path):
+    def save(self, path: Path, training_state: dict = {}):
         """Save model to the given path"""
 
         torch.save(
             {
                 "state_dict": self.state_dict(),
+                "training_state": training_state,
                 "hyperparameters": {
-                    "latent_dim": self.latent_dim,
-                    "som_dim": self.som_dim,
-                    "learning_rate": self.learning_rate,
-                    "decay_factor": self.decay_factor,
-                    "decay_steps": self.decay_steps,
                     "input_length": self.input_length,
                     "input_channels": self.input_channels,
+                    "latent_dim": self.latent_dim,
+                    "som_dim": self.som_dim,
                     "alpha": self.alpha,
                     "beta": self.beta,
                     "gamma": self.gamma,
                     "theta": self.theta,
                     "dropout": self.dropout,
-                    "prior": self.prior,
-                    "max_prior": self.max_prior,
-                    "prior_anneal_time": self.prior_anneal_time,
-                    "prior_anneal_warmup": self.prior_anneal_warmup,
+                    "kl_weight": self.kl_weight,
                 },
             },
             path,
         )
 
     @classmethod
-    def load(cls, path: Path, device: str = "cpu", **overwrite) -> Self:
+    def load(cls, path: Path, device: str = "cpu", **overwrite) -> tuple[Self, dict]:
         """Load model checkpoint from file
 
         Args:
@@ -572,4 +408,4 @@ class DPSOM(nn.Module):
         model = cls(**hyperparameters, device=device)
         model.load_state_dict(ckp["state_dict"])
 
-        return model
+        return model, ckp["training_state"]

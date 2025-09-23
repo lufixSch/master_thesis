@@ -350,7 +350,7 @@ class TDPSOM(nn.Module):
                     "theta": self.theta,
                     "dropout": self.dropout,
                     "prior": self.dpsom.prior,
-                    "max_prior": self.dpsom.max_prior,
+                    "max_prior": self.dpsom.kl_weight,
                     "prior_anneal_time": self.dpsom.prior_anneal_time,
                     "prior_anneal_warmup": self.dpsom.prior_anneal_warmup,
                 },

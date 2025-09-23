@@ -75,7 +75,6 @@ def display_vae(
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
     val_labels: torch.Tensor,
-    random_seed: int = 42,
     time_sequence_len: int = 72,
 ):
     """Display different VAE metrics"""
@@ -111,7 +110,7 @@ def display_vae(
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()
 
-    latent_space_tsne(z_flat.numpy(), full_score_1, seed=random_seed)
+    latent_space_tsne(z_flat.numpy(), full_score_1)
     savefig(save_dir / "latent_space_tsne.pdf")
     plt.clf()
 
@@ -154,7 +153,7 @@ def main():
     parser.add_argument(
         "--plots",
         type=Path,
-        default=PLOT_DIR / "benchmarks",
+        default=PLOT_DIR / "benchmarks" / "dpsom",
         help="Path to the plots directory (Plots will be added to a subdirectory called <name>",
     )
 
@@ -172,11 +171,7 @@ def main():
     # Torch configuration
     torch_deterministic(conf.random_seed)
 
-    print("Loading Model...")
-    model = DPSOM.load(args.model, args.device).eval()
-
     print("Loading Data...")
-
     # Workaround to get the same train/val data as in training
     data = eICURatschlabDataset(Path(args.data))
     train_subset, val_subset = random_split(
@@ -191,6 +186,15 @@ def main():
     val_input = data._data[val_subset]
     val_labels = data._labels[val_subset]
 
+    print("Loading Model...")
+    data_shape = train_input[0].shape
+    model = DPSOM.load(
+        args.model,
+        args.device,
+        input_length=data_shape[0],
+        input_channels=data_shape[1],
+    )[0].eval()
+
     with torch.no_grad():
         display_som(save_dir, model, train_input, train_labels, val_input, val_labels)
         display_vae(
@@ -200,7 +204,6 @@ def main():
             train_labels,
             val_input,
             val_labels,
-            random_seed=conf.random_seed,
         )
 
 
