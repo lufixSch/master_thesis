@@ -5,7 +5,6 @@ from argparse import ArgumentParser
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Generator
 from random import randint
 
 import torch
@@ -20,6 +19,7 @@ from .util import (
     TrainingConfig,
     grad_norm,
     print_invalid_values,
+    has_invalid_values,
     torch_deterministic,
     print_losses,
 )
@@ -116,23 +116,33 @@ def train_vae(
         ## Training phase
         model.train()
         loss_sums = [0.0 for _ in loss_titles]
+        grad_norm_sum = 0.0
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
 
         for i, (batch, _) in enumerate(pbar):
             x = batch.to(device)
-            x_hat_mean, x_hat_std, z_mean, z_log_var, z = model(x)
 
-            writer.add_scalar("Values/X Std", x_hat_std.mean(), epoch * i)
+            x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
+
             writer.add_scalar(
-                "Values/Z Std", torch.exp(0.5 * z_log_var).mean(), epoch * i
+                "Values/X Std",
+                torch.exp(0.5 * x_hat_log_var).mean(),
+                ((epoch - 1) * len(train_loader)) + i,
+            )
+            writer.add_scalar(
+                "Values/Z Std",
+                torch.exp(0.5 * z_log_var).mean(),
+                (epoch - 1) * len(train_loader) + i,
             )
 
             if debug:
-                print_invalid_values(x=x, x_hat_mean=x_hat_mean, x_hat_std=x_hat_std)
+                print_invalid_values(
+                    x=x, x_hat_mean=x_hat_mean, x_hat_log_var=x_hat_log_var
+                )
                 print_invalid_values(z=z, z_mean=z_mean, z_log_var=z_log_var)
 
-            losses = model.loss(x, x_hat_mean, x_hat_std, z_mean, z_log_var)
+            losses = model.loss(x, x_hat_mean, x_hat_log_var, z_mean, z_log_var)
             loss = losses[0]  # Total Loss
 
             if debug:
@@ -158,6 +168,7 @@ def train_vae(
             loss_sums = [
                 sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
             ]
+            grad_norm_sum += grad_norm(model)
 
         scheduler.step()
         model.kl_weight = kl_scheduler.step(model.kl_weight)
@@ -165,6 +176,9 @@ def train_vae(
         batch_cnt = len(train_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"Train/{name}", loss_sum / batch_cnt, epoch)
+
+        writer.add_scalar("Train/KL Weight", model.kl_weight, epoch)
+        writer.add_scalar("Train/Grad", grad_norm_sum / batch_cnt, epoch)
 
         avg_train_loss = loss_sums[0] / batch_cnt
 
@@ -180,15 +194,15 @@ def train_vae(
         with torch.no_grad():
             for i, (batch, _) in enumerate(val_loader):
                 x = batch.to(device)
-                x_hat_mean, x_hat_std, z_mean, z_log_var, z = model(x)
+                x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
 
                 if debug:
                     print_invalid_values(
-                        x=x, x_hat_mean=x_hat_mean, x_hat_std=x_hat_std
+                        x=x, x_hat_mean=x_hat_mean, x_hat_log_var=x_hat_log_var
                     )
                     print_invalid_values(z=z, z_mean=z_mean, z_log_var=z_log_var)
 
-                losses = model.loss(x, x_hat_mean, x_hat_std, z_mean, z_log_var)
+                losses = model.loss(x, x_hat_mean, x_hat_log_var, z_mean, z_log_var)
                 loss = losses[0]  # Total Loss
 
                 if debug:
@@ -391,24 +405,24 @@ def main():
     print("-" * 30 + "\n")
 
     ## Torch Config
-    torch_deterministic(conf.random_seed)
+    data_generator = torch_deterministic(conf.random_seed)
 
     if args.debug:
         torch.autograd.set_detect_anomaly(True)
-
-    # Initialize TensorBoard writer
-    writer = SummaryWriter(log_dir)
 
     ## Load and preprocess data
     print("Loading Data...")
 
     data = eICURatschlabDataset(args.data)
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
+        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
 
     train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
     val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
+
+    # Initialize TensorBoard writer
+    writer = SummaryWriter(log_dir)
 
     print(f"Starting Training on device: {args.device}")
     train_vae(
@@ -444,8 +458,8 @@ def tune():
     parser.add_argument(
         "--seed",
         type=int,
-        default=42,
-        help="Seed for pseudo random processes. (Default: 42)",
+        default=randint(0, sys.maxsize * 2 + 1),
+        help="Seed for pseudo random processes. (Default: Random)",
     )
     parser.add_argument(
         "--debug",

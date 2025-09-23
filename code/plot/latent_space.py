@@ -22,7 +22,6 @@ def latent_space_tsne(embeddings: np.ndarray, labels: np.ndarray, seed: int = 42
         embeddings_2d[:, 1],
         c=labels,
         cmap="viridis",
-        alpha=0.6,
         s=5,
     )
     plt.title("TSNE Latent Space Representation")
@@ -48,7 +47,6 @@ def latent_space_pca(embeddings: np.ndarray, labels: np.ndarray):
         embeddings_2d[:, 1],
         c=labels,
         cmap="viridis",
-        alpha=0.6,
         s=5,
     )
     plt.title("PCA Latent Space Representation")

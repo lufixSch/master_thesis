@@ -11,10 +11,14 @@ class IndependentNormal:
     """
 
     def __init__(self, mean: torch.Tensor, std: torch.Tensor) -> None:
+        std = std + EPSILON
+
         if mean.shape != std.shape:
             raise ValueError(
                 f"Mean and Standard deviation should have the same dimensions but are instead: {mean.shape} (mean), {std.shape} (std)"
             )
+
+        assert (std >= 0).all(), "Standard deviation should always be positive!"
 
         self.mean = mean
         self.std = std
@@ -30,10 +34,10 @@ class IndependentNormal:
         - 0.5 ((x - mean ) ^ 2)(std ^ 2) - 0.5 log(2 pi) - log(std)
         """
         var = self.std**2
-        log_std = (self.std + EPSILON).log()
+        log_std = (self.std).log()
 
         return (
-            - 0.5 * ((x - self.mean) ** 2) / (var + EPSILON)
+            -0.5 * ((x - self.mean) ** 2) / (var)
             - 0.5 * math.log(2 * math.pi)
             - log_std
-        ) # .sum(dim=-1)
+        )  # .sum(dim=-1)

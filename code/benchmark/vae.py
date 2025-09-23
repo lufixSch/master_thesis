@@ -121,18 +121,15 @@ def main():
     conf = VaeTrainingConfig.load(config_path)
 
     # Torch configuration
-    torch_deterministic(conf.random_seed)
-
-    print("Loading Model...")
-    model = VAE.load(args.model, args.device)[0].eval()
+    data_generator = torch_deterministic(conf.random_seed)
 
     print("Loading Data...")
-
     # Workaround to get the same train/val data as in training
     data = eICURatschlabDataset(Path(args.data))
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
+        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
+
     train_subset = train_subset.indices
     val_subset = val_subset.indices
 
@@ -141,6 +138,9 @@ def main():
 
     val_input = data._data[val_subset]
     val_labels = data._labels[val_subset]
+
+    print("Loading Model...")
+    model = VAE.load(args.model, args.device)[0].eval()
 
     with torch.no_grad():
         display_vae(

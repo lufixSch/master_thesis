@@ -2,7 +2,7 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 from typing import Iterable
-from torch import Tensor, nn
+from torch import Generator, Tensor, nn
 import torch
 
 
@@ -21,11 +21,15 @@ def grad_norm(model: nn.Module):
     return total_norm**0.5
 
 
-def torch_deterministic(seed: int):
-    """Configure torch to use deterministic algorithms with the given Seed"""
+def torch_deterministic(seed: int) -> Generator:
+    """Configure torch to use deterministic algorithms with the given Seed and generate an independent generator for data loading
+    (use to ensure same data even  when running different programs)
+    """
 
     torch.manual_seed(seed)
     torch.use_deterministic_algorithms(True)
+
+    return Generator().manual_seed(seed)
 
 
 def print_invalid_values(**kwargs: Tensor):
@@ -37,6 +41,10 @@ def print_invalid_values(**kwargs: Tensor):
             for key, val in kwargs.items()
         )
     )
+
+
+def has_invalid_values(*args: Tensor) -> bool:
+    return any([t.isinf().any() or t.isnan().any() for t in args])
 
 
 def print_losses(names: Iterable[str], values: Iterable[Tensor]):
@@ -57,7 +65,7 @@ class TrainingConfig:
         """Save to JSON at the given path"""
 
         with open(path, "w" if overwrite else "x") as f:
-            json.dump(asdict(self), f)
+            json.dump(asdict(self), f, indent=2)
 
     @classmethod
     def load(cls, path: Path):

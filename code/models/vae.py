@@ -1,11 +1,14 @@
 from pathlib import Path
 from typing import Self
-from torch import Tensor, nn
-import torch
 
+import torch
+from torch import Tensor, nn
+from torch.nn.functional import softplus
+from torch.distributions import Independent, Normal
+
+from ..const import EPSILON
 from .distributions import IndependentNormal
 
-from torch.distributions import Normal
 
 class VAE(nn.Module):
     """Variational Autoencoder Module"""
@@ -49,10 +52,14 @@ class VAE(nn.Module):
         layers = []
         current_dim = input_channels
         for dim in layer_dims:
-            layers.append(nn.Linear(current_dim, dim))
-            layers.append(nn.Dropout(dropout))
-            layers.append(nn.LeakyReLU())
-            layers.append(nn.BatchNorm1d(dim))
+            layers.append(
+                nn.Sequential(
+                    nn.Linear(current_dim, dim),
+                    nn.LeakyReLU(),
+                    nn.Dropout(dropout),
+                    #nn.BatchNorm1d(dim),
+                )
+            )
             current_dim = dim
 
         self.encoder = nn.Sequential(*layers)
@@ -63,16 +70,18 @@ class VAE(nn.Module):
         layers = []
         current_dim = latent_dim
         for dim in reversed(layer_dims):
-            layers.append(nn.Linear(current_dim, dim))
-            layers.append(nn.LeakyReLU())
-            layers.append(nn.BatchNorm1d(dim))
+            layers.append(
+                nn.Sequential(
+                    nn.Linear(current_dim, dim),
+                    nn.LeakyReLU(),
+                    #nn.BatchNorm1d(dim),
+                )
+            )
             current_dim = dim
 
         self.decoder = nn.Sequential(*layers)
         self.decoder_mean = nn.Linear(current_dim, input_channels)
-        self.decoder_std = nn.Sequential(
-            nn.Linear(current_dim, input_channels), nn.Softplus()
-        )
+        self.decoder_log_var = nn.Linear(current_dim, input_channels)
 
     def encode(self, x: Tensor) -> tuple[Tensor, Tensor]:
         """Encode the input values
@@ -98,16 +107,24 @@ class VAE(nn.Module):
         Returns:
             Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
                 - Distribution mean.
-                - Distribution standard deviation.
+                - Distribution log variance.
         """
 
-        z = z.view(-1, self.latent_dim)
-        h = self.decoder(z)
+        z = z.view(-1, self.latent_dim).clamp(
+            min=-1e10, max=1e10
+        )  # Clamp large values because otherwise decoder can produce NaN values
 
-        mean, std = self.decoder_mean(h), self.decoder_std(h)
+        h = self.decoder(z)
+        mean, log_var = self.decoder_mean(h), self.decoder_log_var(h)
+
+        # Upper bound for log_var (to prevent just learning arbitrary high variance)
+        # TODO: Make upper bound a hyperparameter
+        # log_var = -softplus(-log_var)
+        log_var = torch.clamp(log_var, min=-1e2, max=1e2)
+
         return (
             mean.view(-1, self.input_length, self.input_channels),
-            std.view(-1, self.input_length, self.input_channels),
+            log_var.view(-1, self.input_length, self.input_channels),
         )
 
     def sample(self, mean: Tensor, log_var: Tensor) -> Tensor:
@@ -123,7 +140,7 @@ class VAE(nn.Module):
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
                 - Reconstructed input mean tensor.
-                - Reconstructed input standard deviation tensor.
+                - Reconstructed input log variance tensor.
                 - Latent mean tensor.
                 - Latent log variance tensor.
                 - Sampled latent space tensor.
@@ -132,15 +149,15 @@ class VAE(nn.Module):
         z_mean, z_log_var = self.encode(x)
         z = self.sample(z_mean, z_log_var)
 
-        x_hat_mean, x_hat_std = self.decode(z)
+        x_hat_mean, x_hat_log_var = self.decode(z)
 
-        return x_hat_mean, x_hat_std, z_mean, z_log_var, z
+        return x_hat_mean, x_hat_log_var, z_mean, z_log_var, z
 
     def loss(
         self,
         x: torch.Tensor,
         x_hat_mean: torch.Tensor,
-        x_hat_std: torch.Tensor,
+        x_hat_log_var: torch.Tensor,
         z_mean: torch.Tensor,
         z_log_var: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -149,7 +166,7 @@ class VAE(nn.Module):
         Args:
             x (torch.Tensor): Input tensor in original dimensions.
             x_hat_mean (torch.Tensor): Reconstructed input mean tensor.
-            x_hat_log_var (torch.Tensor): Reconstructed input standard deviation tensor.
+            x_hat_log_var (torch.Tensor): Reconstructed input log variance tensor.
             z_mean (torch.Tensor): Latent mean tensor.
             z_log_var (torch.Tensor): Latent log variance tensor.
 
@@ -161,12 +178,15 @@ class VAE(nn.Module):
         """
 
         # Reconstruction loss
-        dist = IndependentNormal(x_hat_mean, x_hat_std)
+        dist = IndependentNormal(x_hat_mean, (0.5 * x_hat_log_var).exp())
+        # dist = Normal(x_hat_mean, torch.exp(0.5 * x_hat_log_var))
         log_lh_loss = -torch.mean(dist.log_prob(x))
+        # log_lh_loss = nn.functional.mse_loss(x_hat_mean, x)
 
         # KL divergence loss
         kl_div = (
-            -0.5 * (1 + z_log_var - z_mean.pow(2) - torch.exp(z_log_var)).sum(dim=-1)
+            -0.5
+            * (1 + z_log_var - z_mean.pow(2) - torch.exp(z_log_var))  # .sum(dim=-1)
         ).mean()
 
         return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
