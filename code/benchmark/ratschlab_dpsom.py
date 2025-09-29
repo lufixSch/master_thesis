@@ -167,6 +167,7 @@ def main():
 
     config_path = args.config or model_dir / "training_config.json"
     conf = DPSOMTrainingConfig.load(config_path)
+    conf.save(save_dir / "training_config.json", overwrite=True)
 
     # Torch configuration
     torch_deterministic(conf.random_seed)
@@ -187,12 +188,9 @@ def main():
     val_labels = data._labels[val_subset]
 
     print("Loading Model...")
-    data_shape = train_input[0].shape
     model = DPSOM.load(
         args.model,
         args.device,
-        input_length=data_shape[0],
-        input_channels=data_shape[1],
     )[0].eval()
 
     with torch.no_grad():

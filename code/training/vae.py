@@ -18,6 +18,7 @@ from ..data import eICURatschlabDataset
 from .util import (
     TrainingConfig,
     grad_norm,
+    has_invalid_values,
     print_invalid_values,
     torch_deterministic,
     print_losses,
@@ -132,7 +133,10 @@ def train_vae(
                 (epoch - 1) * len(train_loader) + i,
             )
 
-            if debug:
+            if (
+                has_invalid_values(x, x_hat_mean, x_hat_log_var, z, z_mean, z_log_var)
+                or debug
+            ):
                 print_invalid_values(
                     x=x, x_hat_mean=x_hat_mean, x_hat_log_var=x_hat_log_var
                 )

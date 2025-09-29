@@ -119,6 +119,7 @@ def main():
 
     config_path = args.config or model_dir / "training_config.json"
     conf = VaeTrainingConfig.load(config_path)
+    conf.save(save_dir / "training_config.json", overwrite=True)
 
     # Torch configuration
     data_generator = torch_deterministic(conf.random_seed)
