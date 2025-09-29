@@ -23,7 +23,7 @@ from .util import (
     torch_deterministic,
     print_losses,
 )
-from ..models import VAE
+from ..models import ProbVAE, FCNNEncoderDecoder
 from ..const import MODEL_DIR, LOG_DIR, DATA_DIR
 
 
@@ -85,13 +85,15 @@ def train_vae(
 ) -> tuple[tuple[int, float], tuple[int, float]]:
     data_shape = train_loader.dataset[0][0].shape
 
-    model = VAE(
-        input_length=data_shape[0],
-        input_channels=data_shape[1],
-        latent_dim=conf.latent_dim,
-        layer_dims=conf.layer_dims,
+    model = ProbVAE(
+        FCNNEncoderDecoder(
+            input_length=data_shape[0],
+            input_channels=data_shape[1],
+            latent_dim=conf.latent_dim,
+            layer_dims=conf.layer_dims,
+            dropout=conf.dropout,
+        ),
         kl_weight=conf.kl_weight,
-        dropout=conf.dropout,
         device=device,
     ).to(device)
 

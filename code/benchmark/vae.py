@@ -9,7 +9,7 @@ from torch.utils.data import random_split
 from ..training import torch_deterministic, VaeTrainingConfig
 from ..data import eICURatschlabDataset
 from ..const import PLOT_DIR, DATA_DIR
-from ..models import VAE
+from ..models import ProbVAE
 from ..plot import (
     reconstruction_error,
     reconstruction_sequence,
@@ -22,7 +22,7 @@ from .util import savemetrics
 
 def display_vae(
     save_dir: Path,
-    model: VAE,
+    model: ProbVAE,
     train_input: torch.Tensor,
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
@@ -141,7 +141,7 @@ def main():
     val_labels = data._labels[val_subset]
 
     print("Loading Model...")
-    model = VAE.load(args.model, args.device)[0].eval()
+    model = ProbVAE.load(args.model, args.device)[0].eval()
 
     with torch.no_grad():
         display_vae(

@@ -10,7 +10,7 @@ import torch
 import torch.nn as nn
 
 from ..const import EPSILON
-from .vae import VAE
+from .vae import ProbVAE, FCNNEncoderDecoder
 
 
 class DPSOM(nn.Module):
@@ -31,7 +31,7 @@ class DPSOM(nn.Module):
         dropout: float,
         kl_weight: float,
         device: str = "cpu",
-        **kwargs,  # Used to allow loading of models with deprecated parameters
+        **_,  # Used to allow loading of models with deprecated parameters
     ):
         """Initialization method for the DPSOM model object.
         Args:
@@ -69,13 +69,15 @@ class DPSOM(nn.Module):
         nn.init.trunc_normal_(self.embeddings, std=0.05)
 
         # Define encoder and decoder
-        self.vae = VAE(
-            input_length,
-            input_channels,
-            latent_dim,
-            [500, 500, 2000],
+        self.vae = ProbVAE(
+            FCNNEncoderDecoder(
+                input_length,
+                input_channels,
+                latent_dim,
+                [500, 500, 2000],
+                dropout,
+            ),
             kl_weight,
-            dropout,
             device,
         )
         self.encode = self.vae.encode
@@ -108,6 +110,42 @@ class DPSOM(nn.Module):
         self._k_down = (k1_down * self.som_dim[0] + k_2).long().to(device)
         self._k_right = (k_1 * self.som_dim[0] + k2_right).long().to(device)
         self._k_left = (k_1 * self.som_dim[0] + k2_left).long().to(device)
+
+    @classmethod
+    def from_vae(
+        cls,
+        vae: ProbVAE,
+        som_dim: tuple[int, int],
+        alpha: float,
+        beta: float,
+        gamma: float,
+        theta: float,
+        kl_weight: float,
+        device: str = "cpu",
+    ):
+        """Initialize DPSOM with pretrained/preconfigured VAE"""
+
+        self = cls(
+            vae.latent_dim,
+            som_dim,
+            vae.input_length,
+            vae.input_channels,
+            alpha,
+            beta,
+            gamma,
+            theta,
+            vae.dropout,
+            kl_weight,
+            device,
+        )
+
+        # Overwrite default VAE with preconfigured VAE
+        self.vae = vae.to(device)
+        self.encode = self.vae.encode
+        self.decode = self.vae.decode
+        self.vae_loss = self.vae.loss
+
+        return self
 
     @property
     def kl_weight(self):

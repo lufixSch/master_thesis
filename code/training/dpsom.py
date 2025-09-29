@@ -23,7 +23,7 @@ from .util import (
     TrainingConfig,
 )
 from .vae import LinearKLScheduler
-from ..models import DPSOM
+from ..models import DPSOM, ProbVAE
 from ..data import eICURatschlabDataset
 from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
 
@@ -129,6 +129,9 @@ def pretrain_vae(
     tuner: Trial | None = None,
 ) -> tuple[tuple[int, float], tuple[int, float]]:
     """Pretrain VAE with ELBO loss"""
+
+    # Initial Evaluation
+    run_eval("Pretrain (Val)", 0, model, val_loader, conf.batch_size, device, writer)
 
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
@@ -254,6 +257,9 @@ def initialize_som(
     tuner: Trial | None = None,
 ) -> tuple[tuple[int, float], tuple[int, float]]:
     """Initialize SOM with standard clustering loss"""
+
+    # Initial Evaluation
+    run_eval("SOM Init (Val)", 0, model, val_loader, conf.batch_size, device, writer)
 
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.som_learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
@@ -398,6 +404,10 @@ def train_dpsom(
         return
 
     print("Phase 3: Joint training with full DPSOM loss")
+
+    # Initial Evaluation
+    run_eval("Val", 0, model, val_loader, conf.batch_size, device, writer)
+
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer,
@@ -554,6 +564,12 @@ def main():
         type=Path,
         default=None,
         help="Load training configuration from JSON file. All training options provided to as command line argument will be ignored",
+    )
+    parser.add_argument(
+        "--from-vae",
+        type=Path,
+        default=None,
+        help="Load VAE checkpoint and initialize DPSOM with it. Will skip VAE pretraining and ignore all configurations already specified with the VAE",
     )
     parser.add_argument(
         "--seed",
@@ -756,7 +772,26 @@ def main():
     writer = SummaryWriter(log_dir)
 
     ## Load/Initialize Model
-    if args.checkpoint:
+    if args.from_vae:
+        vae, _ = ProbVAE.load(args.from_vae, args.device)
+        model = DPSOM.from_vae(
+            vae,
+            (conf.som_dim, conf.som_dim),
+            conf.alpha,
+            conf.beta,
+            conf.gamma,
+            conf.theta,
+            conf.kl_weight,
+        )
+        model.to(args.device)
+
+        # Adjust config
+        conf.latent_dim = vae.latent_dim
+        conf.dropout = vae.dropout
+
+        # Skip VAE pretraining
+        args.skip_vae = True
+    elif args.checkpoint:
         model, _ = DPSOM.load(
             Path(args.checkpoint),
             beta=conf.beta,

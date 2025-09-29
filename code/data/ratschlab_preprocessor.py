@@ -1,6 +1,5 @@
 from argparse import ArgumentParser
 from functools import partial
-import gc
 from glob import glob
 import json
 from pathlib import Path

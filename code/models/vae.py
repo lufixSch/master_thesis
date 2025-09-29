@@ -1,87 +1,183 @@
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
+from abc import ABC, abstractmethod
 
 import torch
 from torch import Tensor, nn
 from torch.nn.functional import softplus
-from torch.distributions import Independent, Normal
 
-from ..const import EPSILON
 from .distributions import IndependentNormal
 
 
-class VAE(nn.Module):
-    """Variational Autoencoder Module"""
+class EncoderDecoder(nn.Module, ABC):
+    """Base class for Encoder/Decoder models used to build a VAE"""
 
-    _epochs = 0
+    input_length: int
+    input_channels: int
+
+    latent_dim: int
+
+    encoder_out_dim: int
+    decoder_out_dim: int
+
+    dropout: float
+
+    @abstractmethod
+    def encode(self, x: Tensor) -> Tensor:
+        """Encode the input values"""
+
+        raise NotImplementedError()
+
+    @abstractmethod
+    def decode(self, z: Tensor) -> Tensor:
+        """Decode the latent vector"""
+
+        raise NotImplementedError()
+
+    @abstractmethod
+    def params(self) -> dict[str, Any]:
+        """Returns a dictionary containing all params needed to initialize this model"""
+
+
+class VAE(nn.Module):
+    """VAE base class to reduce repeating implementations"""
+
+
+    kl_weight: float
+
+    base: EncoderDecoder
+
+    latent_mean: nn.Module
+    latent_logvar: nn.Module
 
     def __init__(
         self,
-        input_length: int,
-        input_channels: int,
-        latent_dim: int,
-        layer_dims: list[int],
+        base: EncoderDecoder,
         kl_weight: float,
-        dropout: float = 0,
         device: str = "cpu",
     ) -> None:
-        """
-        Args:
-            input_length (int): The length of the input sequence.
-            input_channels (int): The number of channels of the input data points.
-            latent_dim (int): The dimensionality of the latent embeddings.
-            layer_dims (list[int]): A list of dimensions for the hidden layers.
-            kl_weight (float): Weight of the regularization term of the ELBO loss.
-            dropout (float): Dropout factor for the feed-forward layers of the VAE (Default: 0).
-            device (str): The device the model is running on (Default: cpu).
-        """
-
         super(VAE, self).__init__()
 
-        self.input_length = input_length
-        self.input_channels = input_channels
-        self.latent_dim = latent_dim
-        self.layer_dims = layer_dims
+        self.base = base
 
         self._initial_kl_weight = kl_weight
         self.kl_weight = kl_weight
-        self.dropout = dropout
         self.device = device
 
-        # Build encoder
-        layers = []
-        current_dim = input_channels
-        for dim in layer_dims:
-            layers.append(
-                nn.Sequential(
-                    nn.Linear(current_dim, dim),
-                    nn.LeakyReLU(),
-                    nn.Dropout(dropout),
-                    # nn.BatchNorm1d(dim),
-                )
+    @property
+    def latent_dim(self):
+        return self.base.latent_dim
+
+    @property
+    def input_length(self):
+        return self.base.input_length
+
+    @property
+    def input_channels(self):
+        return self.base.input_channels
+
+    @property
+    def dropout(self):
+        return self.base.dropout
+
+    def _model_latent_distribution(self, h: Tensor) -> tuple[Tensor, Tensor]:
+        """Models the latent representation of the input from the encoder output
+
+        Args:
+            h (torch.Tensor): Encoder output
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
+                - Distribution mean.
+                - Distribution log variance.
+        """
+
+        mean, log_var = self.latent_mean(h), self.latent_logvar(h)
+        return (
+            mean.view(-1, self.base.input_length, self.base.latent_dim),
+            log_var.view(-1, self.base.input_length, self.base.latent_dim),
+        )
+
+    def sample(self, mean: Tensor, log_var: Tensor) -> Tensor:
+        """Reparameterization trick to sample from latent space."""
+
+        std = torch.exp(0.5 * log_var)
+        eps = torch.randn_like(std)
+        return mean + eps * std
+
+    def save(self, path: Path, training_state: dict = {}):
+        """Save model to the given path"""
+
+        torch.save(
+            {
+                "state_dict": self.state_dict(),
+                "training_state": training_state,
+                "hyperparameters": {
+                    "base": self.base.params(),
+                    "vae": {
+                        "kl_weight": self.kl_weight,
+                    },
+                },
+                "model_type": {
+                    "error": "mse" if isinstance(self, MseVAE) else "prob",
+                    "base": self.base.__class__.__name__,
+                },
+            },
+            path,
+        )
+
+    @classmethod
+    def load(cls, path: Path, device: str = "cpu", **overwrite) -> tuple[Self, dict]:
+        """Load model checkpoint from file
+
+        Args:
+            path (Path): Path to the model checkpoint
+            device (str): Device to use for the model
+            **overwrite: Overwrite VAE model arguments (see model init, don't overwrite arguments affecting the parameter count)
+
+        Returns: Tuple[Self, dict]: A tuple containing:
+            - The model instance,
+            - The training state for this checkpoint
+        """
+
+        ckp = torch.load(path)
+
+        # Init base
+        base = None
+        base_name = ckp["model_type"]["base"]
+        for cl in EncoderDecoder.__subclasses__():
+            if cl.__name__ != base_name:
+                continue
+
+            base = cl(**ckp["hyperparameters"]["base"])
+            break
+
+        if base is None:
+            raise ValueError(
+                f"Couldn't find valid Encoder/Decoder base: '{base_name}'!"
             )
-            current_dim = dim
 
-        self.encoder = nn.Sequential(*layers)
-        self.latent_mean = nn.Linear(current_dim, latent_dim)
-        self.latent_logvar = nn.Linear(current_dim, latent_dim)
+        hyperparameters = {**ckp["hyperparameters"]["vae"], **overwrite}
 
-        # Build decoder
-        layers = []
-        current_dim = latent_dim
-        for dim in reversed(layer_dims):
-            layers.append(
-                nn.Sequential(
-                    nn.Linear(current_dim, dim),
-                    nn.LeakyReLU(),
-                    # nn.BatchNorm1d(dim),
-                )
-            )
-            current_dim = dim
+        model = cls(base, **hyperparameters, device=device)
+        model.load_state_dict(ckp["state_dict"])
 
-        self.decoder = nn.Sequential(*layers)
-        self.decoder_mean = nn.Linear(current_dim, input_channels)
-        self.decoder_log_var = nn.Linear(current_dim, input_channels)
+        return model, ckp["training_state"]
+
+
+class MseVAE(VAE):
+    """Wrapper class to build a VAE with MSE for reconstruction error from any EncoderDecoder model"""
+
+    def __init__(
+        self,
+        base: EncoderDecoder,
+        kl_weight: float,
+        device: str = "cpu",
+    ) -> None:
+        super(MseVAE, self).__init__(base, kl_weight, device)
+
+        self.latent_mean = nn.Linear(base.encoder_out_dim, base.latent_dim)
+        self.latent_logvar = nn.Linear(base.encoder_out_dim, base.latent_dim)
 
     def encode(self, x: Tensor) -> tuple[Tensor, Tensor]:
         """Encode the input values
@@ -92,14 +188,98 @@ class VAE(nn.Module):
                 - Latent log variance tensor.
         """
 
-        x = x.view(-1, self.input_channels)
-        h = self.encoder(x)
+        h = self.base.encode(x)
+        return self._model_latent_distribution(h)
 
-        mean, log_var = self.latent_mean(h), self.latent_logvar(h)
-        return (
-            mean.view(-1, self.input_length, self.latent_dim),
-            log_var.view(-1, self.input_length, self.latent_dim),
-        )
+    def decode(self, z: Tensor) -> Tensor:
+        """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
+
+        Returns:
+            torch.Tensor: The reconstructed input:
+        """
+
+        return self.base.decode(z)
+
+    def forward(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        """Forward pass through the VAE (For training)
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+                - Reconstructed tensor.
+                - Latent mean tensor.
+                - Latent log variance tensor.
+                - Sampled latent space tensor.
+        """
+
+        z_mean, z_log_var = self.encode(x)
+        z = self.sample(z_mean, z_log_var)
+
+        x_hat = self.decode(z)
+
+        return x_hat, z_mean, z_log_var, z
+
+    def loss(
+        self,
+        x: torch.Tensor,
+        x_hat: torch.Tensor,
+        z_mean: torch.Tensor,
+        z_log_var: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Calculate the ELBO loss for the VAE.
+
+        Args:
+            x (torch.Tensor): Input tensor in original dimensions.
+            x_hat (torch.Tensor): Reconstructed input tensor.
+            z_mean (torch.Tensor): Latent mean tensor.
+            z_log_var (torch.Tensor): Latent log variance tensor.
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+                - Total ELBO loss tensor.
+                - Reconstruction loss tensor.
+                - KL divergence loss tensor.
+        """
+
+        # Reconstruction loss
+        mse_loss = nn.functional.mse_loss(x_hat, x)
+
+        # KL divergence loss
+        kl_div = (
+            -0.5
+            * (1 + z_log_var - z_mean.pow(2) - torch.exp(z_log_var))  # .sum(dim=-1)
+        ).mean()
+
+        return mse_loss + self.kl_weight * kl_div, mse_loss, kl_div
+
+
+class ProbVAE(VAE):
+    """Wrapper class to build VAE with log probability as reconstruction error from any EncoderDecoder model"""
+
+    def __init__(
+        self,
+        base: EncoderDecoder,
+        kl_weight: float,
+        device: str = "cpu",
+    ) -> None:
+        super(ProbVAE, self).__init__(base, kl_weight, device)
+
+        self.latent_mean = nn.Linear(base.encoder_out_dim, base.latent_dim)
+        self.latent_logvar = nn.Linear(base.encoder_out_dim, base.latent_dim)
+
+        self.decoder_mean = nn.Linear(base.decoder_out_dim, base.input_channels)
+        self.decoder_log_var = nn.Linear(base.decoder_out_dim, base.input_channels)
+
+    def encode(self, x: Tensor) -> tuple[Tensor, Tensor]:
+        """Encode the input values
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
+                - Latent mean tensor.
+                - Latent log variance tensor.
+        """
+
+        h = self.base.encode(x)
+        return self._model_latent_distribution(h)
 
     def decode(self, z: Tensor) -> tuple[Tensor, Tensor]:
         """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
@@ -110,31 +290,32 @@ class VAE(nn.Module):
                 - Distribution log variance.
         """
 
-        z = z.view(-1, self.latent_dim)  # .clamp(
-        # min=-1e10, max=1e10
-        # )  # Clamp large values because otherwise decoder can produce NaN values
+        h = self.base.decode(z)
+        return self._model_decoder_distribution(h)
 
-        h = self.decoder(z)
+    def _model_decoder_distribution(self, h: Tensor) -> tuple[Tensor, Tensor]:
+        """Models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution from the decoder output
+
+        Args:
+            h (torch.Tensor): Decoder output
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
+                - Distribution mean.
+                - Distribution log variance.
+        """
+
         mean, log_var = self.decoder_mean(h), self.decoder_log_var(h)
 
         # Soft Upper and lower bound for log_var (to prevent just learning arbitrary high variance and getting stuck at 0/+inf)
         # TODO: Make upper bound a hyperparameter
-        log_var = (
-            softplus((10.0 - softplus(10.0 - log_var)) + 100.0) - 100.0
-        )  # .clamp(min=-1e2)
+        log_var = (10.0 - softplus(10.0 - log_var)).clamp(min=-1e2)
         # log_var = torch.clamp(log_var, min=-1e2, max=1e2)
 
         return (
-            mean.view(-1, self.input_length, self.input_channels),
-            log_var.view(-1, self.input_length, self.input_channels),
+            mean.view(-1, self.base.input_length, self.base.input_channels),
+            log_var.view(-1, self.base.input_length, self.base.input_channels),
         )
-
-    def sample(self, mean: Tensor, log_var: Tensor) -> Tensor:
-        """Reparameterization trick to sample from latent space."""
-
-        std = torch.exp(0.5 * log_var)
-        eps = torch.randn_like(std)
-        return mean + eps * std
 
     def forward(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
         """Forward pass through the VAE (For training)
@@ -183,7 +364,6 @@ class VAE(nn.Module):
         dist = IndependentNormal(x_hat_mean, (0.5 * x_hat_log_var).exp())
         # dist = Normal(x_hat_mean, torch.exp(0.5 * x_hat_log_var))
         log_lh_loss = -torch.mean(dist.log_prob(x))
-        # log_lh_loss = nn.functional.mse_loss(x_hat_mean, x)
 
         # KL divergence loss
         kl_div = (
@@ -193,42 +373,85 @@ class VAE(nn.Module):
 
         return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
 
-    def save(self, path: Path, training_state: dict = {}):
-        """Save model to the given path"""
 
-        torch.save(
-            {
-                "state_dict": self.state_dict(),
-                "training_state": training_state,
-                "hyperparameters": {
-                    "input_length": self.input_length,
-                    "input_channels": self.input_channels,
-                    "latent_dim": self.latent_dim,
-                    "layer_dims": self.layer_dims,
-                    "kl_weight": self.kl_weight,
-                    "dropout": self.dropout,
-                },
-            },
-            path,
-        )
+class FCNNEncoderDecoder(EncoderDecoder):
+    """Fully connected encoder/decoder module for VAE"""
 
-    @classmethod
-    def load(cls, path: Path, device: str = "cpu", **overwrite) -> tuple[Self, dict]:
-        """Load model checkpoint from file
-
+    def __init__(
+        self,
+        input_length: int,
+        input_channels: int,
+        latent_dim: int,
+        layer_dims: list[int],
+        dropout: float = 0,
+    ) -> None:
+        """
         Args:
-            path (Path): Path to the model checkpoint
-            device (str): Device to use for the model
-            **overwrite: Overwrite model arguments (see model init, don't overwrite arguments affecting the parameter count)
-
-        Returns: Tuple[Self, dict]: A tuple containing:
-            - The model instance,
-            - The training state for this checkpoint
+            input_length (int): The length of the input sequence.
+            input_channels (int): The number of channels of the input data points.
+            latent_dim (int): The dimensionality of the latent embeddings.
+            layer_dims (list[int]): A list of dimensions for the hidden layers.
+            dropout (float): Dropout factor for the feed-forward layers of the VAE (Default: 0).
         """
 
-        ckp = torch.load(path)
-        hyperparameters = {**ckp["hyperparameters"], **overwrite}
-        model = cls(**hyperparameters, device=device)
-        model.load_state_dict(ckp["state_dict"])
+        super(FCNNEncoderDecoder, self).__init__()
 
-        return model, ckp["training_state"]
+        self.latent_dim = latent_dim
+        self.input_channels = input_channels
+        self.input_length = input_length
+
+        self.layer_dims = layer_dims
+        self.dropout = dropout
+
+        # Build encoder
+        layers = []
+        current_dim = input_channels
+        for dim in layer_dims:
+            layers.append(
+                nn.Sequential(
+                    nn.Linear(current_dim, dim),
+                    nn.LeakyReLU(),
+                    nn.Dropout(dropout),
+                    # nn.BatchNorm1d(dim),
+                )
+            )
+            current_dim = dim
+
+        self.encoder = nn.Sequential(*layers)
+        self.encoder_out_dim = current_dim
+
+        # Build decoder
+        layers = []
+        current_dim = latent_dim
+        for dim in reversed(layer_dims):
+            layers.append(
+                nn.Sequential(
+                    nn.Linear(current_dim, dim),
+                    nn.LeakyReLU(),
+                    # nn.BatchNorm1d(dim),
+                )
+            )
+            current_dim = dim
+
+        self.decoder = nn.Sequential(*layers)
+        self.decoder_out_dim = current_dim
+
+    def encode(self, x: Tensor) -> Tensor:
+        x = x.view(-1, self.input_channels)
+        return self.encoder(x)
+
+    def decode(self, z: Tensor) -> Tensor:
+        z = z.view(-1, self.latent_dim)  # .clamp(
+        # min=-1e10, max=1e10
+        # )  # Clamp large values because otherwise decoder can produce NaN values
+
+        return self.decoder(z)
+
+    def params(self) -> dict[str, Any]:
+        return {
+            "input_length": self.input_length,
+            "input_channels": self.input_channels,
+            "latent_dim": self.latent_dim,
+            "layer_dims": self.layer_dims,
+            "dropout": self.dropout,
+        }
