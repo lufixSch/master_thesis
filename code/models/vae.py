@@ -7,9 +7,10 @@ from torch import Tensor, nn
 from torch.nn.functional import softplus
 
 from .distributions import IndependentNormal
+from .base import Model
 
 
-class EncoderDecoder(nn.Module, ABC):
+class EncoderDecoder(Model, ABC):
     """Base class for Encoder/Decoder models used to build a VAE"""
 
     input_length: int
@@ -34,14 +35,8 @@ class EncoderDecoder(nn.Module, ABC):
 
         raise NotImplementedError()
 
-    @property
-    def hyperparameter(self) -> dict[str, Any]:
-        """Dictionary containing all hyperparameter needed to initialize this model"""
 
-        raise NotImplementedError()
-
-
-class VAE(nn.Module):
+class VAE(Model):
     """VAE base class to reduce repeating implementations"""
 
     kl_weight: float
@@ -107,30 +102,17 @@ class VAE(nn.Module):
         return mean + eps * std
 
     @property
-    def hypermarameter(self) -> dict[str, Any]:
+    def hypermarameters(self) -> dict[str, Any]:
         """Dictionary containing all hyperparameter needed to initialize the model"""
 
         return {
-            "base": self.base.hyperparameter,
+            "base": self.base.hyperparameters,
             "kl_weight": self.kl_weight,
             "model_type": {
                 "error": "mse" if isinstance(self, MseVAE) else "prob",
                 "base": self.base.__class__.__name__,
             },
         }
-
-    def save(self, path: Path, training_state: dict = {}):
-        """Save model to the given path"""
-
-        torch.save(
-            {
-                "state_dict": self.state_dict(),
-                "training_state": training_state,
-                "hyperparameters": self.hypermarameter,
-            },
-            path,
-        )
-
 
     @classmethod
     def load(cls, path: Path, device: str = "cpu", **overwrite) -> tuple[Self, dict]:
@@ -157,7 +139,13 @@ class VAE(nn.Module):
         return model, ckp["training_state"]
 
     @classmethod
-    def from_hyperparameters(cls, base: dict[str, Any], model_type: dict[str, Any], device: str = "cpu", **kwargs) -> Self:
+    def from_hyperparameters(
+        cls,
+        base: dict[str, Any],
+        model_type: dict[str, Any],
+        device: str = "cpu",
+        **kwargs,
+    ) -> Self:
         """Initialize VAE just from Hyperparameters
 
         This will initialize the correct Encoder/Decoder model based on `model_type`
@@ -478,7 +466,7 @@ class FCNNEncoderDecoder(EncoderDecoder):
         return self.decoder(z)
 
     @property
-    def hyperparameter(self) -> dict[str, Any]:
+    def hyperparameters(self) -> dict[str, Any]:
         return {
             "input_length": self.input_length,
             "input_channels": self.input_channels,

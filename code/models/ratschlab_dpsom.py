@@ -12,9 +12,10 @@ import torch.nn.functional as F
 
 from ..const import EPSILON
 from .vae import ProbVAE, FCNNEncoderDecoder
+from .base import Model
 
 
-class RatschlabDPSOM(nn.Module):
+class RatschlabDPSOM(Model):
     """DPSOM Model"""
 
     _epochs = 0
@@ -411,26 +412,18 @@ class RatschlabDPSOM(nn.Module):
 
         return commit_loss + som_loss, commit_loss, som_loss
 
-    def save(self, path: Path, training_state: dict = {}):
-        """Save model to the given path"""
-
-        torch.save(
-            {
-                "state_dict": self.state_dict(),
-                "training_state": training_state,
-                "hyperparameters": {
-                    "vae": self.vae.hypermarameter,
-                    "som_dim": self.som_dim,
-                    "alpha": self.alpha,
-                    "beta": self.beta,
-                    "gamma": self.gamma,
-                    "theta": self.theta,
-                    "dropout": self.dropout,
-                    "kl_weight": self.kl_weight,
-                },
-            },
-            path,
-        )
+    @property
+    def hyperparameters(self) -> dict[str, Any]:
+        return {
+            "vae": self.vae.hypermarameters,
+            "som_dim": self.som_dim,
+            "alpha": self.alpha,
+            "beta": self.beta,
+            "gamma": self.gamma,
+            "theta": self.theta,
+            "dropout": self.dropout,
+            "kl_weight": self.kl_weight,
+        }
 
     @classmethod
     def load(cls, path: Path, device: str = "cpu", **overwrite) -> tuple[Self, dict]:
@@ -450,7 +443,7 @@ class RatschlabDPSOM(nn.Module):
 
         hyperparameters = {**ckp["hyperparameters"], **overwrite}
         model = cls.from_vae(vae, **hyperparameters, device=device)
-        
+
         model.load_state_dict(ckp["state_dict"])
 
         return model, ckp["training_state"]
