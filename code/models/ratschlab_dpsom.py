@@ -35,6 +35,7 @@ class RatschlabDPSOM(nn.Module):
         **_,  # Used to allow loading of models with deprecated parameters
     ):
         """Initialization method for the DPSOM model object.
+
         Args:
             latent_dim (int): The dimensionality of the latent embeddings.
             som_dim (list): The dimensionality of the self-organizing map.
@@ -88,7 +89,7 @@ class RatschlabDPSOM(nn.Module):
         k = torch.arange(0, self.som_dim[0] * self.som_dim[1])
 
         # Get the coordinates of the centroids in the SOM grid
-        k_1 = k // self.som_dim[0]
+        k_1 = k // self.som_dim[1]
         k_2 = k % self.som_dim[1]
 
         # Find neighbour indices in the SOM grid
@@ -372,7 +373,7 @@ class RatschlabDPSOM(nn.Module):
             log_var (torch.Tensor): Latent log variance tensor.
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
                 - Total loss tensor.
                 - Commitment loss tensor.
                 - SOM loss tensor.
