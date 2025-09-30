@@ -10,7 +10,7 @@ from torch import nn, optim
 import torch
 
 from ..const import EPSILON
-from .dpsom import DPSOM
+from .dpsom import RatschlabDPSOM
 from .distributions import IndependentNormal
 
 
@@ -90,7 +90,7 @@ class TDPSOM(nn.Module):
         See `step(reset=True)`
         """
 
-        self.dpsom = DPSOM(
+        self.dpsom = RatschlabDPSOM(
             latent_dim,
             som_dim,
             learning_rate,

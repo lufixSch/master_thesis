@@ -34,9 +34,11 @@ class EncoderDecoder(nn.Module, ABC):
 
         raise NotImplementedError()
 
-    @abstractmethod
-    def params(self) -> dict[str, Any]:
-        """Returns a dictionary containing all params needed to initialize this model"""
+    @property
+    def hyperparameter(self) -> dict[str, Any]:
+        """Dictionary containing all hyperparameter needed to initialize this model"""
+
+        raise NotImplementedError()
 
 
 class VAE(nn.Module):
@@ -104,6 +106,19 @@ class VAE(nn.Module):
         eps = torch.randn_like(std)
         return mean + eps * std
 
+    @property
+    def hypermarameter(self) -> dict[str, Any]:
+        """Dictionary containing all hyperparameter needed to initialize the model"""
+
+        return {
+            "base": self.base.hyperparameter,
+            "kl_weight": self.kl_weight,
+            "model_type": {
+                "error": "mse" if isinstance(self, MseVAE) else "prob",
+                "base": self.base.__class__.__name__,
+            },
+        }
+
     def save(self, path: Path, training_state: dict = {}):
         """Save model to the given path"""
 
@@ -111,19 +126,11 @@ class VAE(nn.Module):
             {
                 "state_dict": self.state_dict(),
                 "training_state": training_state,
-                "hyperparameters": {
-                    "base": self.base.params(),
-                    "vae": {
-                        "kl_weight": self.kl_weight,
-                    },
-                },
-                "model_type": {
-                    "error": "mse" if isinstance(self, MseVAE) else "prob",
-                    "base": self.base.__class__.__name__,
-                },
+                "hyperparameters": self.hypermarameter,
             },
             path,
         )
+
 
     @classmethod
     def load(cls, path: Path, device: str = "cpu", **overwrite) -> tuple[Self, dict]:
@@ -139,29 +146,42 @@ class VAE(nn.Module):
             - The training state for this checkpoint
         """
 
-        ckp = torch.load(path)
+        assert cls.__name__ != "VAE", "Method can not be called on VAE baseclass!"
 
-        # Init base
-        base = None
-        base_name = ckp["model_type"]["base"]
+        ckp = torch.load(path)
+        hyperparameters = {**ckp["hyperparameters"], **overwrite}
+
+        model = cls.from_hyperparameters(**hyperparameters, device=device)
+        model.load_state_dict(ckp["state_dict"])
+
+        return model, ckp["training_state"]
+
+    @classmethod
+    def from_hyperparameters(cls, base: dict[str, Any], model_type: dict[str, Any], device: str = "cpu", **kwargs) -> Self:
+        """Initialize VAE just from Hyperparameters
+
+        This will initialize the correct Encoder/Decoder model based on `model_type`
+
+        Raises error if this is called on the `VAE` base class. Error type must be chosen manually
+        """
+
+        assert cls.__name__ != "VAE", "Method can not be called on VAE baseclass!"
+
+        base_class = None
+        base_name = model_type["base"]
         for cl in EncoderDecoder.__subclasses__():
             if cl.__name__ != base_name:
                 continue
 
-            base = cl(**ckp["hyperparameters"]["base"])
+            base_class = cl(**base)
             break
 
-        if base is None:
+        if base_class is None:
             raise ValueError(
                 f"Couldn't find valid Encoder/Decoder base: '{base_name}'!"
             )
 
-        hyperparameters = {**ckp["hyperparameters"]["vae"], **overwrite}
-
-        model = cls(base, **hyperparameters, device=device)
-        model.load_state_dict(ckp["state_dict"])
-
-        return model, ckp["training_state"]
+        return cls(base_class, **kwargs, device=device)
 
 
 class MseVAE(VAE):
@@ -457,12 +477,13 @@ class FCNNEncoderDecoder(EncoderDecoder):
 
         return self.decoder(z)
 
-    def params(self) -> dict[str, Any]:
+    @property
+    def hyperparameter(self) -> dict[str, Any]:
         return {
             "input_length": self.input_length,
             "input_channels": self.input_channels,
             "latent_dim": self.latent_dim,
             "layer_dims": self.layer_dims,
             "dropout": self.dropout,
-            "norm": self.norm
+            "norm": self.norm,
         }

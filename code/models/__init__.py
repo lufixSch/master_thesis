@@ -2,8 +2,8 @@
 Implementations of the different model architectures
 """
 
-from .dpsom import DPSOM
+from .ratschlab_dpsom import RatschlabDPSOM
 from .tdpsom import TDPSOM
 from .vae import ProbVAE, MseVAE, FCNNEncoderDecoder
 
-__all__ = ["DPSOM", "TDPSOM", "ProbVAE", "MseVAE", "FCNNEncoderDecoder"]
+__all__ = ["RatschlabDPSOM", "TDPSOM", "ProbVAE", "MseVAE", "FCNNEncoderDecoder"]

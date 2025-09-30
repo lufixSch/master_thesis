@@ -23,13 +23,13 @@ from .util import (
     TrainingConfig,
 )
 from .vae import LinearKLScheduler
-from ..models import DPSOM, ProbVAE
+from ..models import RatschlabDPSOM, ProbVAE
 from ..data import eICURatschlabDataset
 from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
 
 
 @dataclass
-class DPSOMTrainingConfig(TrainingConfig):
+class RatschlabDPSOMTrainingConfig(TrainingConfig):
     latent_dim: int
     som_dim: int
 
@@ -60,7 +60,7 @@ class DPSOMTrainingConfig(TrainingConfig):
 def run_eval(
     name: str,
     epoch: int,
-    model: DPSOM,
+    model: RatschlabDPSOM,
     val_loader: DataLoader,
     batch_size: int,
     device: str,
@@ -118,8 +118,8 @@ def run_eval(
 
 
 def pretrain_vae(
-    conf: DPSOMTrainingConfig,
-    model: DPSOM,
+    conf: RatschlabDPSOMTrainingConfig,
+    model: RatschlabDPSOM,
     train_loader: DataLoader,
     val_loader: DataLoader,
     writer: SummaryWriter,
@@ -246,8 +246,8 @@ def pretrain_vae(
 
 
 def initialize_som(
-    conf: DPSOMTrainingConfig,
-    model: DPSOM,
+    conf: RatschlabDPSOMTrainingConfig,
+    model: RatschlabDPSOM,
     train_loader: DataLoader,
     val_loader: DataLoader,
     writer: SummaryWriter,
@@ -346,9 +346,9 @@ def initialize_som(
     return best_train_loss, best_val_loss
 
 
-def train_dpsom(
-    conf: DPSOMTrainingConfig,
-    model: DPSOM,
+def train_ratschlab_dpsom(
+    conf: RatschlabDPSOMTrainingConfig,
+    model: RatschlabDPSOM,
     train_loader: DataLoader,
     val_loader: DataLoader,
     writer: SummaryWriter,
@@ -415,7 +415,7 @@ def train_dpsom(
         gamma=conf.decay_factor,
     )
 
-    model.kl_weight = model.vae._initial_kl_weight # Reset KL weight
+    model.kl_weight = model.vae._initial_kl_weight  # Reset KL weight
     kl_scheduler = LinearKLScheduler(
         m=1 / conf.kl_anneal_time, warmup=conf.kl_anneal_warmup, max=conf.kl_weight_max
     )
@@ -439,15 +439,16 @@ def train_dpsom(
 
         # Compute target distribution
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Target Distribution]")
-        q_all = torch.Tensor().to(device)
 
         with torch.no_grad():
+            q_all = []
+
             for batch, _ in pbar:
                 x = batch.to(device)
                 _, _, _, _, z = model(x)
-                q_all = torch.concat([q_all, model.embedding_soft_assignment(z)])
+                q_all.append(model.embedding_soft_assignment(z))
 
-            target_p = model.target_distribution(q_all)
+            target_p = model.target_distribution(torch.concat(q_all))
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
@@ -553,7 +554,7 @@ def main():
         default=DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5",
         help="Path to the preprocessed eICU data",
     )
-    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "dpsom")
+    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "ratschlab_dpsom")
     parser.add_argument(
         "-d",
         "--device",
@@ -716,9 +717,9 @@ def main():
         raise ValueError("--train-split needs to be between 0 and 1")
 
     if args.from_config:
-        conf = DPSOMTrainingConfig.load(args.from_config)
+        conf = RatschlabDPSOMTrainingConfig.load(args.from_config)
     else:
-        conf = DPSOMTrainingConfig(
+        conf = RatschlabDPSOMTrainingConfig(
             max_gradient=args.max_gradient,
             random_seed=args.seed,
             train_split=args.train_split,
@@ -776,7 +777,7 @@ def main():
     ## Load/Initialize Model
     if args.from_vae:
         vae, _ = ProbVAE.load(args.from_vae, args.device)
-        model = DPSOM.from_vae(
+        model = RatschlabDPSOM.from_vae(
             vae,
             (conf.som_dim, conf.som_dim),
             conf.alpha,
@@ -794,7 +795,7 @@ def main():
         # Skip VAE pretraining
         args.skip_vae = True
     elif args.checkpoint:
-        model, _ = DPSOM.load(
+        model, _ = RatschlabDPSOM.load(
             Path(args.checkpoint),
             beta=conf.beta,
             gamma=conf.gamma,
@@ -806,7 +807,7 @@ def main():
         model.to(args.device)
     else:
         # Initialize model with specified parameters
-        model = DPSOM(
+        model = RatschlabDPSOM(
             latent_dim=conf.latent_dim,
             som_dim=(conf.som_dim, conf.som_dim),
             learning_rate=conf.learning_rate,
@@ -825,7 +826,7 @@ def main():
 
     ## Start training
     print(f"Starting Training on device: {args.device}")
-    train_dpsom(
+    train_ratschlab_dpsom(
         conf,
         model,
         train_loader,

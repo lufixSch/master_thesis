@@ -6,10 +6,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 from torch.utils.data import random_split
 
-from ..training import torch_deterministic, DPSOMTrainingConfig
+from ..training import torch_deterministic, RatschlabDPSOMTrainingConfig
 from ..data import eICURatschlabDataset
 from ..const import PLOT_DIR, DATA_DIR
-from ..models import DPSOM
+from ..models import RatschlabDPSOM
 from ..plot import (
     som_usage,
     labeled_som,
@@ -27,7 +27,7 @@ BATCH_SIZE = 100
 
 def display_som(
     save_dir: Path,
-    model: DPSOM,
+    model: RatschlabDPSOM,
     train_input: torch.Tensor,
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
@@ -39,7 +39,9 @@ def display_som(
     for i in range(0, val_input.shape[0], BATCH_SIZE):
         batch = val_input[i : i + BATCH_SIZE]
         batch_rows, batch_cols = model.centroid(batch)
-        batch_centroids = np.stack([batch_rows.flatten(), batch_cols.flatten()], axis=1)
+        batch_centroids = np.stack(
+            [batch_rows.flatten().cpu(), batch_cols.flatten().cpu()], axis=1
+        )
         val_centroids = (
             batch_centroids
             if i == 0
@@ -54,14 +56,16 @@ def display_som(
     for i in range(0, train_input.shape[0], BATCH_SIZE):
         batch = train_input[i : i + BATCH_SIZE]
         batch_rows, batch_cols = model.centroid(batch)
-        batch_centroids = np.stack([batch_rows.flatten(), batch_cols.flatten()], axis=1)
+        batch_centroids = np.stack(
+            [batch_rows.flatten().cpu(), batch_cols.flatten().cpu()], axis=1
+        )
         train_centroids = (
             batch_centroids
             if i == 0
             else np.concatenate([train_centroids, batch_centroids], axis=0)
         )
 
-    full_score_1 = train_labels.flatten(0, 1).numpy()[:, 0]
+    full_score_1 = train_labels.flatten(0, 1).cpu().numpy()[:, 0]
     print(f"Average 'full_score_1': {full_score_1.mean()}")
     labeled_som(train_centroids, full_score_1, dim=model.som_dim)
     savefig(save_dir / "som_full_score_1.pdf")
@@ -70,7 +74,7 @@ def display_som(
 
 def display_vae(
     save_dir: Path,
-    model: DPSOM,
+    model: RatschlabDPSOM,
     train_input: torch.Tensor,
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
@@ -84,41 +88,43 @@ def display_vae(
     z, _ = model.encode(val_input)
     x_hat, _ = model.decode(z)
 
-    train_mean = train_input.mean(dim=0).mean(dim=0).numpy()
+    train_mean = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
     reconstruction_error(
-        val_input.flatten(0, 1).numpy(), x_hat.flatten(0, 1).numpy(), train_mean
+        val_input.flatten(0, 1).cpu().numpy(),
+        x_hat.flatten(0, 1).cpu().numpy(),
+        train_mean,
     )
     savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
 
-    feature_mean = val_input.mean(dim=0).mean(dim=0).numpy()
+    feature_mean = val_input.mean(dim=0).mean(dim=0).cpu().numpy()
     for i in range(3):
         # Choose a random row from input and x_hat for reconstruction plot
         idx = np.random.randint(0, val_input.shape[0])
 
         reconstruction_sequence(
-            val_input.numpy()[idx], x_hat.numpy()[idx], feature_mean
+            val_input.cpu().numpy()[idx], x_hat.cpu().numpy()[idx], feature_mean
         )
         savefig(save_dir / f"reconstructions_{i}.pdf")
         plt.clf()
 
     ## Latent Space
-    full_score_1 = val_labels.flatten(0, 1).numpy()[:, 0]
+    full_score_1 = val_labels.flatten(0, 1).cpu().numpy()[:, 0]
     z_flat = z.flatten(0, 1)
 
-    latent_space_pca(z_flat.numpy(), full_score_1)
+    latent_space_pca(z_flat.cpu().numpy(), full_score_1)
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()
 
-    latent_space_tsne(z_flat.numpy(), full_score_1)
+    latent_space_tsne(z_flat.cpu().numpy(), full_score_1)
     savefig(save_dir / "latent_space_tsne.pdf")
     plt.clf()
 
     z_metrics = {
         "z_mean": z.mean().item(),
         "z_std": z.std().item(),
-        "z_mean_per_dim": z_flat.mean(dim=0).numpy().tolist(),
-        "z_std_per_dim": z_flat.std(dim=0).numpy().tolist(),
+        "z_mean_per_dim": z_flat.mean(dim=0).tolist(),
+        "z_std_per_dim": z_flat.std(dim=0).tolist(),
     }
     savemetrics(save_dir / "latent_space.json", z_metrics)
 
@@ -153,7 +159,7 @@ def main():
     parser.add_argument(
         "--plots",
         type=Path,
-        default=PLOT_DIR / "benchmarks" / "dpsom",
+        default=PLOT_DIR / "benchmarks" / "ratschlab_dpsom",
         help="Path to the plots directory (Plots will be added to a subdirectory called <name>",
     )
 
@@ -166,7 +172,7 @@ def main():
     model_dir = model_chkp.parent
 
     config_path = args.config or model_dir / "training_config.json"
-    conf = DPSOMTrainingConfig.load(config_path)
+    conf = RatschlabDPSOMTrainingConfig.load(config_path)
     conf.save(save_dir / "training_config.json", overwrite=True)
 
     # Torch configuration
@@ -181,17 +187,21 @@ def main():
     train_subset = train_subset.indices
     val_subset = val_subset.indices
 
-    train_input = data._data[train_subset]
-    train_labels = data._labels[train_subset]
+    train_input = data._data[train_subset].to(args.device)
+    train_labels = data._labels[train_subset].to(args.device)
 
-    val_input = data._data[val_subset]
-    val_labels = data._labels[val_subset]
+    val_input = data._data[val_subset].to(args.device)
+    val_labels = data._labels[val_subset].to(args.device)
 
     print("Loading Model...")
-    model = DPSOM.load(
-        args.model,
-        args.device,
-    )[0].eval()
+    model = (
+        RatschlabDPSOM.load(
+            args.model,
+            args.device,
+        )[0]
+        .eval()
+        .to(args.device)
+    )
 
     with torch.no_grad():
         display_som(save_dir, model, train_input, train_labels, val_input, val_labels)

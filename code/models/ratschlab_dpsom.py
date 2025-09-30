@@ -5,15 +5,16 @@ Original Code: https://github.com/ratschlab/dpsom
 """
 
 from pathlib import Path
-from typing import Self, Tuple
+from typing import Any, Self, Tuple
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ..const import EPSILON
 from .vae import ProbVAE, FCNNEncoderDecoder
 
 
-class DPSOM(nn.Module):
+class RatschlabDPSOM(nn.Module):
     """DPSOM Model"""
 
     _epochs = 0
@@ -48,7 +49,7 @@ class DPSOM(nn.Module):
             device (str): The device the model is running on.
         """
 
-        super(DPSOM, self).__init__()
+        super(RatschlabDPSOM, self).__init__()
 
         self.device = device
 
@@ -122,6 +123,7 @@ class DPSOM(nn.Module):
         theta: float,
         kl_weight: float,
         device: str = "cpu",
+        **_,  # Used to allow loading of models with deprecated parameters
     ):
         """Initialize DPSOM with pretrained/preconfigured VAE"""
 
@@ -328,8 +330,8 @@ class DPSOM(nn.Module):
         """
 
         # Sample latent embedding
-        z = self.sample(mean, log_var)
-        dist_flat = self.embedding_dist_flat(z)
+        z_ng = self.sample(mean, log_var).detach()
+        dist_flat = self.embedding_dist_flat(z_ng)
 
         k_min = dist_flat.argmin(dim=-1).to(self.device)
         k_1, k_2 = k_min // self.som_dim[0], k_min % self.som_dim[0]
@@ -337,7 +339,7 @@ class DPSOM(nn.Module):
         # Commitment Loss
         # Distance between latent embedding and centroid
         embedding = self.embeddings[k_1, k_2, :]
-        commit_loss = torch.mean((z.detach() - embedding) ** 2)
+        commit_loss = F.mse_loss(z_ng, embedding)
 
         # SOM Loss
         # Average distance between latent embedding and neighbour centroids
@@ -356,7 +358,7 @@ class DPSOM(nn.Module):
         emb_right = embeddings_flat[k_right]
 
         neighbours = torch.stack([emb_up, emb_down, emb_left, emb_right], dim=2)
-        som_loss = torch.mean((z.detach().unsqueeze(2) - neighbours) ** 2)
+        som_loss = F.mse_loss(z_ng.unsqueeze(2).expand_as(neighbours), neighbours)
 
         return commit_loss + som_loss, commit_loss, som_loss
 
@@ -416,9 +418,7 @@ class DPSOM(nn.Module):
                 "state_dict": self.state_dict(),
                 "training_state": training_state,
                 "hyperparameters": {
-                    "input_length": self.input_length,
-                    "input_channels": self.input_channels,
-                    "latent_dim": self.latent_dim,
+                    "vae": self.vae.hypermarameter,
                     "som_dim": self.som_dim,
                     "alpha": self.alpha,
                     "beta": self.beta,
@@ -442,8 +442,14 @@ class DPSOM(nn.Module):
         """
 
         ckp = torch.load(path)
+        hypr: dict[str, Any] = ckp["hyperparameters"]
+
+        # Preinitialize VAE to allow compatibility with arbitrary VAE configuration
+        vae = ProbVAE.from_hyperparameters(**hypr.pop("vae"))
+
         hyperparameters = {**ckp["hyperparameters"], **overwrite}
-        model = cls(**hyperparameters, device=device)
+        model = cls.from_vae(vae, **hyperparameters, device=device)
+        
         model.load_state_dict(ckp["state_dict"])
 
         return model, ckp["training_state"]
