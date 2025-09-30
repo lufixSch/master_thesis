@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from random import randint
+from typing import Literal
 
 import torch
 from torch.utils.data import DataLoader, random_split
@@ -43,6 +44,7 @@ class VaeTrainingConfig(TrainingConfig):
     dropout: float
 
     max_gradient: float | None = None
+    norm: Literal["batch", "layer"] | None = None
 
 
 class LinearKLScheduler:
@@ -92,6 +94,7 @@ def train_vae(
             latent_dim=conf.latent_dim,
             layer_dims=conf.layer_dims,
             dropout=conf.dropout,
+            norm=conf.norm,
         ),
         kl_weight=conf.kl_weight,
         device=device,
@@ -365,6 +368,12 @@ def main():
         default=[2000, 500, 500],
         help="Dimensions of the hidden layers in the VAE",
     )
+    parser.add_argument(
+        "--norm",
+        type=str,
+        choices=["batch", "layer"],
+        help="Adds layer- or batchnorm to encoder",
+    )
 
     args = parser.parse_args()
 
@@ -383,6 +392,7 @@ def main():
     else:
         conf = VaeTrainingConfig(
             max_gradient=args.max_gradient,
+            norm=args.norm,
             random_seed=args.seed,
             train_split=args.train_split,
             epochs=args.epochs,

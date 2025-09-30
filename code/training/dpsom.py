@@ -414,6 +414,8 @@ def train_dpsom(
         step_size=conf.decay_steps,
         gamma=conf.decay_factor,
     )
+
+    model.kl_weight = model.vae._initial_kl_weight # Reset KL weight
     kl_scheduler = LinearKLScheduler(
         m=1 / conf.kl_anneal_time, warmup=conf.kl_anneal_warmup, max=conf.kl_weight_max
     )

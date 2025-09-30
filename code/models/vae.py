@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 from abc import ABC, abstractmethod
 
 import torch
@@ -41,7 +41,6 @@ class EncoderDecoder(nn.Module, ABC):
 
 class VAE(nn.Module):
     """VAE base class to reduce repeating implementations"""
-
 
     kl_weight: float
 
@@ -384,6 +383,7 @@ class FCNNEncoderDecoder(EncoderDecoder):
         latent_dim: int,
         layer_dims: list[int],
         dropout: float = 0,
+        norm: Literal["batch", "layer"] | None = None,
     ) -> None:
         """
         Args:
@@ -392,6 +392,7 @@ class FCNNEncoderDecoder(EncoderDecoder):
             latent_dim (int): The dimensionality of the latent embeddings.
             layer_dims (list[int]): A list of dimensions for the hidden layers.
             dropout (float): Dropout factor for the feed-forward layers of the VAE (Default: 0).
+            norm ("batch" | "layer" | None): Optionally add layer- or batchnorm to encoder (Default: None).
         """
 
         super(FCNNEncoderDecoder, self).__init__()
@@ -401,20 +402,25 @@ class FCNNEncoderDecoder(EncoderDecoder):
         self.input_length = input_length
 
         self.layer_dims = layer_dims
+        self.norm = norm
         self.dropout = dropout
 
         # Build encoder
         layers = []
         current_dim = input_channels
         for dim in layer_dims:
-            layers.append(
-                nn.Sequential(
-                    nn.Linear(current_dim, dim),
-                    nn.LeakyReLU(),
-                    nn.Dropout(dropout),
-                    # nn.BatchNorm1d(dim),
-                )
-            )
+            layer = [
+                nn.Linear(current_dim, dim),
+                nn.LeakyReLU(),
+                nn.Dropout(dropout),
+            ]
+
+            if norm == "batch":
+                layer.append(nn.BatchNorm1d(dim))
+            elif norm == "layer":
+                layer.append(nn.LayerNorm(dim))
+
+            layers.append(nn.Sequential(*layer))
             current_dim = dim
 
         self.encoder = nn.Sequential(*layers)
@@ -424,13 +430,17 @@ class FCNNEncoderDecoder(EncoderDecoder):
         layers = []
         current_dim = latent_dim
         for dim in reversed(layer_dims):
-            layers.append(
-                nn.Sequential(
-                    nn.Linear(current_dim, dim),
-                    nn.LeakyReLU(),
-                    # nn.BatchNorm1d(dim),
-                )
-            )
+            layer = [
+                nn.Linear(current_dim, dim),
+                nn.LeakyReLU(),
+            ]
+
+            if norm == "batch":
+                layer.append(nn.BatchNorm1d(dim))
+            elif norm == "layer":
+                layer.append(nn.LayerNorm(dim))
+
+            layers.append(nn.Sequential(*layer))
             current_dim = dim
 
         self.decoder = nn.Sequential(*layers)
@@ -454,4 +464,5 @@ class FCNNEncoderDecoder(EncoderDecoder):
             "latent_dim": self.latent_dim,
             "layer_dims": self.layer_dims,
             "dropout": self.dropout,
+            "norm": self.norm
         }
