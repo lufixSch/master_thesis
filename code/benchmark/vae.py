@@ -36,27 +36,29 @@ def display_vae(
     z, _ = model.encode(val_input)
     x_hat, _ = model.decode(z)
 
-    train_mean = train_input.mean(dim=0).mean(dim=0).numpy()
+    train_mean = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
     reconstruction_error(
-        val_input.flatten(0, 1).numpy(), x_hat.flatten(0, 1).numpy(), train_mean
+        val_input.flatten(0, 1).cpu().numpy(),
+        x_hat.flatten(0, 1).cpu().numpy(),
+        train_mean,
     )
     savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
 
-    feature_mean = val_input.mean(dim=0).mean(dim=0).numpy()
+    feature_mean = val_input.mean(dim=0).mean(dim=0).cpu().numpy()
     for i in range(3):
         # Choose a random row from input and x_hat for reconstruction plot
         idx = np.random.randint(0, val_input.shape[0])
 
         reconstruction_sequence(
-            val_input.numpy()[idx], x_hat.numpy()[idx], feature_mean
+            val_input.cpu().numpy()[idx], x_hat.cpu().numpy()[idx], feature_mean
         )
         savefig(save_dir / f"reconstructions_{i}.pdf")
         plt.clf()
 
     ## Latent Space
-    full_score_1 = val_labels.flatten(0, 1).numpy()[:, 0]
-    z_flat = z.flatten(0, 1)
+    full_score_1 = val_labels.flatten(0, 1).cpu().numpy()[:, 0]
+    z_flat = z.flatten(0, 1).cpu()
 
     latent_space_pca(z_flat.numpy(), full_score_1)
     savefig(save_dir / "latent_space_pca.pdf")
@@ -69,8 +71,8 @@ def display_vae(
     z_metrics = {
         "z_mean": z.mean().item(),
         "z_std": z.std().item(),
-        "z_mean_per_dim": z_flat.mean(dim=0).numpy().tolist(),
-        "z_std_per_dim": z_flat.std(dim=0).numpy().tolist(),
+        "z_mean_per_dim": z_flat.mean(dim=0).tolist(),
+        "z_std_per_dim": z_flat.std(dim=0).tolist(),
     }
     savemetrics(save_dir / "latent_space.json", z_metrics)
 
@@ -134,14 +136,14 @@ def main():
     train_subset = train_subset.indices
     val_subset = val_subset.indices
 
-    train_input = data._data[train_subset]
-    train_labels = data._labels[train_subset]
+    train_input = data._data[train_subset].to(args.device)
+    train_labels = data._labels[train_subset].to(args.device)
 
-    val_input = data._data[val_subset]
-    val_labels = data._labels[val_subset]
+    val_input = data._data[val_subset].to(args.device)
+    val_labels = data._labels[val_subset].to(args.device)
 
     print("Loading Model...")
-    model = ProbVAE.load(args.model, args.device)[0].eval()
+    model = ProbVAE.load(args.model, args.device)[0].eval().to(args.device)
 
     with torch.no_grad():
         display_vae(

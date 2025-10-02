@@ -18,8 +18,6 @@ from .base import Model
 class RatschlabDPSOM(Model):
     """DPSOM Model"""
 
-    _epochs = 0
-
     def __init__(
         self,
         latent_dim: int,

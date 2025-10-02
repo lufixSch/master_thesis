@@ -10,7 +10,7 @@ from torch import nn, optim
 import torch
 
 from ..const import EPSILON
-from .dpsom import RatschlabDPSOM
+from .ratschlab_dpsom import RatschlabDPSOM
 from .distributions import IndependentNormal
 
 

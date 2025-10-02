@@ -1,12 +1,10 @@
-import sys
 import json
 import math
 from argparse import ArgumentParser
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from random import randint
-from typing import Literal
+from typing import Any, Literal
 
 import torch
 from torch.utils.data import DataLoader, random_split
@@ -24,14 +22,15 @@ from .util import (
     torch_deterministic,
     print_losses,
 )
-from ..models import ProbVAE, FCNNEncoderDecoder
-from ..const import MODEL_DIR, LOG_DIR, DATA_DIR
+from ..models import ProbVAE, EncoderDecoder, FCNNEncoderDecoder, RnnEncoderDecoder
+from ..const import MODEL_DIR, LOG_DIR
+
+from . import _vae_args as cli_args
 
 
 @dataclass
 class VaeTrainingConfig(TrainingConfig):
     latent_dim: int
-    layer_dims: list[int]
 
     learning_rate: float
     decay_factor: float
@@ -42,6 +41,9 @@ class VaeTrainingConfig(TrainingConfig):
     kl_anneal_time: int
     kl_anneal_warmup: int
     dropout: float
+
+    encoder_decoder_type: str
+    type_specific: dict[str, Any]
 
     max_gradient: float | None = None
     norm: Literal["batch", "layer"] | None = None
@@ -87,15 +89,18 @@ def train_vae(
 ) -> tuple[tuple[int, float], tuple[int, float]]:
     data_shape = train_loader.dataset[0][0].shape
 
+    encoder_decoder = EncoderDecoder.build(
+        conf.encoder_decoder_type,
+        input_length=data_shape[0],
+        input_channels=data_shape[1],
+        latent_dim=conf.latent_dim,
+        dropout=conf.dropout,
+        norm=conf.norm,
+        **conf.type_specific,
+    )
+
     model = ProbVAE(
-        FCNNEncoderDecoder(
-            input_length=data_shape[0],
-            input_channels=data_shape[1],
-            latent_dim=conf.latent_dim,
-            layer_dims=conf.layer_dims,
-            dropout=conf.dropout,
-            norm=conf.norm,
-        ),
+        encoder_decoder,
         kl_weight=conf.kl_weight,
         device=device,
     ).to(device)
@@ -258,122 +263,17 @@ def train_vae(
 def main():
     parser = ArgumentParser(description="Train VAE on eICU data")
 
-    parser.add_argument("name", help="Name of the Model (for checkpoint saving)")
-
-    parser.add_argument(
-        "--data",
-        type=str,
-        default=DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5",
-        help="Path to the preprocessed eICU data",
-    )
     parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "vae")
-    parser.add_argument(
-        "-d",
-        "--device",
-        type=str,
-        default=torch.accelerator.current_accelerator(),
-        help="Device to use for model training (usually cpu or cuda)",
-    )
     parser.add_argument(
         "--from-config",
         type=Path,
         default=None,
         help="Load training configuration from JSON file. All training options provided to as command line argument will be ignored",
     )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=randint(0, sys.maxsize * 2 + 1),
-        help="Seed for pseudo random processes. (Default: Random)",
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="Enable debugging (Verbose logging, Autograd anomaly detection)",
-    )
 
-    parser.add_argument(
-        "--train-split",
-        type=float,
-        default=0.85,
-        help="Percent (0 to 1) of data to use for Training (The remainder is used for validation, Default: 0.85)",
-    )
-    parser.add_argument(
-        "--epochs", type=int, default=100, help="Number of epochs for joint training"
-    )
-    parser.add_argument(
-        "--batch-size", type=int, default=300, help="Batch size for training"
-    )
-    parser.add_argument(
-        "--max-gradient", type=float, help="Max gradient value for gradient clipping"
-    )
-
-    parser.add_argument(
-        "--dropout",
-        type=float,
-        default=0.5,
-        help="Dropout factor for the feed-forward layers of the VAE",
-    )
-    parser.add_argument(
-        "--learning-rate",
-        type=float,
-        default=1e-4,
-        help="The learning rate for the optimization",
-    )
-    parser.add_argument(
-        "--decay-factor",
-        type=float,
-        default=0.99,
-        help="The decay factor of the learning rate",
-    )
-    parser.add_argument(
-        "--decay-steps",
-        type=int,
-        default=4,
-        help="The number of steps (epochs) after which the decay factor is applied",
-    )
-
-    parser.add_argument(
-        "--kl-weight",
-        type=float,
-        default=1e-7,
-        help="Initial weight of the regularization part in the ELBO loss",
-    )
-    parser.add_argument(
-        "--kl-weight-max",
-        type=float,
-        default=1.0,
-        help="Maximum weight of the regularization part in the ELBO loss",
-    )
-    parser.add_argument(
-        "--kl-anneal-time",
-        type=int,
-        default=200,
-        help="How many epochs it should take for the KL weight to increase by one",
-    )
-    parser.add_argument(
-        "--kl-anneal-warmup",
-        type=int,
-        default=10,
-        help="Number of epochs before the KL weight is increased the first time",
-    )
-
-    parser.add_argument(
-        "--latent-dim", type=int, default=100, help="Dimensions of the latent space"
-    )
-    parser.add_argument(
-        "--layer-dims",
-        type=int,
-        nargs="+",
-        default=[2000, 500, 500],
-        help="Dimensions of the hidden layers in the VAE",
-    )
-    parser.add_argument(
-        "--norm",
-        type=str,
-        choices=["batch", "layer"],
-        help="Adds layer- or batchnorm to encoder",
-    )
+    cli_args.default(parser)
+    cli_args.hyperparameters(parser)
+    cli_args.model_specific(parser)
 
     args = parser.parse_args()
 
@@ -398,7 +298,6 @@ def main():
             epochs=args.epochs,
             batch_size=args.batch_size,
             latent_dim=args.latent_dim,
-            layer_dims=args.layer_dims,
             learning_rate=args.learning_rate,
             decay_factor=args.decay_factor,
             decay_steps=args.decay_steps,
@@ -407,6 +306,20 @@ def main():
             kl_anneal_time=args.kl_anneal_time,
             kl_anneal_warmup=args.kl_anneal_warmup,
             dropout=args.dropout,
+            encoder_decoder_type=args.type,
+            type_specific={"layer_dims": args.layer_dims}
+            if args.type == FCNNEncoderDecoder.__name__
+            else {
+                "rnn_type": args.rnn_type,
+                "hidden_dim": args.hidden_dim,
+                "num_layers": args.num_layers,
+            }
+            if args.type == RnnEncoderDecoder.__name__
+            else {
+                "rnn_type": args.rnn_type,
+                "hidden_dims": args.hidden_dims,
+                "proj_dims": args.proj_dims,
+            },
         )
 
     conf.save(model_dir / "training_config.json", overwrite=True)
@@ -451,48 +364,10 @@ def main():
 def tune():
     parser = ArgumentParser(description="Tune Hyperparameters with RayTune")
 
-    parser.add_argument("name", help="Name of the Model (for checkpoint saving)")
-
-    parser.add_argument(
-        "--data",
-        type=str,
-        default=DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5",
-        help="Path to the preprocessed eICU data",
-    )
     parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "tune" / "vae")
-    parser.add_argument(
-        "-d",
-        "--device",
-        type=str,
-        default=torch.accelerator.current_accelerator(),
-        help="Device to use for model training (usually cpu or cuda)",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=randint(0, sys.maxsize * 2 + 1),
-        help="Seed for pseudo random processes. (Default: Random)",
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="Enable debugging (Verbose logging, Autograd anomaly detection)",
-    )
-    parser.add_argument("--trials", type=int, default=10, help="Number of trials")
-    parser.add_argument("--jobs", type=int, default=1, help="Number of parallel runs")
 
-    parser.add_argument(
-        "--train-split",
-        type=float,
-        default=0.85,
-        help="Percent (0 to 1) of data to use for Training (The remainder is used for validation, Default: 0.85)",
-    )
-    parser.add_argument(
-        "--epochs", type=int, default=100, help="Number of epochs for joint training"
-    )
-    parser.add_argument(
-        "--batch-size", type=int, default=300, help="Batch size for training"
-    )
+    cli_args.default(parser)
+    cli_args.model_specific(parser)
 
     args = parser.parse_args()
 
@@ -524,7 +399,6 @@ def tune():
         conf = VaeTrainingConfig(
             max_gradient=trial.suggest_float("max_gradient", 0.5, 1.5),
             latent_dim=trial.suggest_categorical("latent_dim", [30, 50, 100]),
-            layer_dims=[2000, 500, 500],
             learning_rate=trial.suggest_float("learning_rate", 1e-4, 1e-3),
             decay_factor=trial.suggest_float("decay_factor", 0.9, 0.999),
             decay_steps=trial.suggest_int("decay_steps", 1, 10),
@@ -537,6 +411,14 @@ def tune():
             epochs=args.epochs,
             train_split=args.train_split,
             random_seed=args.seed,
+            encoder_decoder_type=args.type,
+            type_specific={"layer_dims": args.layer_dims}
+            if args.type == "fcnn"
+            else {
+                "rnn_type": args.rnn_type,
+                "hidden_dim": args.hidden_dim,
+                "num_layers": args.num_layers,
+            },
         )
 
         id = trial.number
