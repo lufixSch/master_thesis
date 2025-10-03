@@ -317,8 +317,9 @@ def main():
             if args.type == RnnEncoderDecoder.__name__
             else {
                 "rnn_type": args.rnn_type,
-                "hidden_dims": args.hidden_dims,
+                "hidden_dim": args.hidden_dim,
                 "proj_dims": args.proj_dims,
+                "skip_con": args.skip_connections,
             },
         )
 
@@ -413,11 +414,18 @@ def tune():
             random_seed=args.seed,
             encoder_decoder_type=args.type,
             type_specific={"layer_dims": args.layer_dims}
-            if args.type == "fcnn"
+            if args.type == FCNNEncoderDecoder.__name__
             else {
                 "rnn_type": args.rnn_type,
                 "hidden_dim": args.hidden_dim,
                 "num_layers": args.num_layers,
+            }
+            if args.type == RnnEncoderDecoder.__name__
+            else {
+                "rnn_type": args.rnn_type,
+                "hidden_dim": args.hidden_dim,
+                "proj_dims": args.proj_dims,
+                "skip_con": args.skip_connections,
             },
         )
 

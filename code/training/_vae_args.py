@@ -149,7 +149,7 @@ def model_specific(parser: ArgumentParser):
         "--hidden-dim",
         type=int,
         default=800,
-        help="[RNN] Dimension of the hidden staten in the RNN",
+        help="[(Hybrid) RNN] Dimension of the hidden staten in the RNN layers",
     )
     parser.add_argument(
         "--num-layers", type=int, default=3, help="[RNN] Number of layers to use"
@@ -157,16 +157,15 @@ def model_specific(parser: ArgumentParser):
 
     # Hybrid RNN Specific
     parser.add_argument(
-        "--hidden-dims",
-        type=int,
-        nargs="+",
-        default=[500],
-        help="[Hybrid RNN] Hidden dimensions of the RNN layers",
-    )
-    parser.add_argument(
         "--proj-dims",
         type=int,
         nargs="+",
         default=[2000],
         help="[Hybrid RNN] Dimensions of the hidden layers in the feed-forward block",
+    )
+
+    parser.add_argument(
+        "--skip-connections",
+        action="store_true",
+        help="[Hybrid RNN] Use skip connections",
     )

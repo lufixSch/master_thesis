@@ -620,9 +620,10 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
         input_channels: int,
         latent_dim: int,
         rnn_type: Literal["lstm", "rnn", "gru"],
-        hidden_dims: list[int],
+        hidden_dim: int,
         proj_dims: list[int],
-        dropout: float = 0,
+        dropout: float,
+        skip_con: bool,
         norm: Literal["batch", "layer"] | None = None,
         **_,  # Drop not required parameters
     ) -> None:
@@ -632,24 +633,24 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
             input_channels (int): The number of channels of the input data points.
             latent_dim (int): The dimensionality of the latent embeddings.
             rnn_type ("lstm" | "rnn" | "gru"): Type of RNN to use
-            hidden_dims (list[int]): A list of hidden dimensions for the RNN layers.
-            proj_dims (list[int]): A list of dimensions for the hidden layers of the feed-forward block.
+            hidden_dim (int): Hidden dimension for the RNN layers.
+            proj_dims (list[int]): A list of dimensions for the hidden layers of the feed-forward block (Also defines the number of layers).
             dropout (float): Dropout factor for the encoder.
+            skip_con (bool): Whether to use skip connections or not.
             norm ("batch" | "layer" | None): Optionally add layer- or batchnorm to encoder (Default: None).
         """
         super(HybridRnnEncoderDecoder, self).__init__()
 
-        assert len(hidden_dims) == len(proj_dims), (
-            "Number of LSTM and feed-forward layers needs to be the same"
-        )
+        assert len(proj_dims) > 0, "Model requires at least one layer."
 
         self.rnn_type = rnn_type
         self.latent_dim = latent_dim
         self.input_channels = input_channels
         self.input_length = input_length
-        self.hidden_dims = hidden_dims
+        self.hidden_dim = hidden_dim
         self.proj_dims = proj_dims
         self.dropout = dropout
+        self.skip_con = skip_con
         self.norm = norm
 
         RNN = (
@@ -676,15 +677,19 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
         )
 
         # Encoder RNN
+        self.encoder_proj = self._build_proj_layer(
+            input_channels, hidden_dim, None, None
+        )
+
         self.encoder_rnn_layers = nn.ModuleList([])
         self.encoder_rnn_norm = nn.ModuleList([])
         self.encoder_ffn_layers = nn.ModuleList([])
         self.encoder_ffn_norm = nn.ModuleList([])
 
-        current_dim = input_channels
-        for hidden_dim, proj_dim in zip(hidden_dims, proj_dims):
+        # TODO: Fix for multiple layers of different size
+        for proj_dim in proj_dims:
             self.encoder_rnn_layers.append(
-                RNN(current_dim, hidden_dim, batch_first=True)
+                RNN(hidden_dim, hidden_dim, batch_first=True)
             )
 
             if Norm:
@@ -698,20 +703,19 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
                 )
             )
 
-            current_dim = hidden_dim
-
-        self.encoder_out_dim = current_dim
+        self.encoder_out_dim = hidden_dim
 
         # Decoder RNN
+        self.decoder_proj = self._build_proj_layer(latent_dim, hidden_dim, None, None)
+
         self.decoder_rnn_layers = nn.ModuleList([])
         self.decoder_rnn_norm = nn.ModuleList([])
         self.decoder_ffn_layers = nn.ModuleList([])
         self.decoder_ffn_norm = nn.ModuleList([])
 
-        current_dim = latent_dim
-        for hidden_dim, proj_dim in zip(reversed(hidden_dims), reversed(proj_dims)):
+        for proj_dim in reversed(proj_dims):
             self.decoder_rnn_layers.append(
-                RNN(current_dim, hidden_dim, batch_first=True)
+                RNN(hidden_dim, hidden_dim, batch_first=True)
             )
 
             if Norm:
@@ -725,8 +729,7 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
                 )
             )
 
-            current_dim = hidden_dim
-        self.decoder_out_dim = current_dim
+        self.decoder_out_dim = hidden_dim
 
     @classmethod
     def _build_proj_layer(
@@ -749,40 +752,60 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
         return nn.Sequential(*proj_layers)
 
     def encode(self, x: Tensor) -> Tensor:
-        h = x
+        x = self.encoder_proj(x)
 
         for i, (rnn, proj) in enumerate(
             zip(self.encoder_rnn_layers, self.encoder_ffn_layers)
         ):
-            h, _ = rnn(h)
+            x_identity = x
 
             if self.norm:
-                h = self.encoder_rnn_norm[i](h)
+                x = self.encoder_rnn_norm[i](x)
 
-            h = proj(h)
+            y, _ = rnn(x)
+
+            if self.skip_con:
+                y = y + x_identity
+
+            y_identity = y
 
             if self.norm:
-                h = self.encoder_ffn_norm[i](h)
+                y = self.encoder_ffn_norm[i](y)
 
-        return h  # .contiguous().view(-1, self.hidden_dim)
+            x = proj(y)
+
+            if self.skip_con:
+                x = x + y_identity
+
+        return x  # .contiguous().view(-1, self.hidden_dim)
 
     def decode(self, z: Tensor) -> Tensor:
-        h = z
+        z = self.decoder_proj(z)
 
         for i, (rnn, proj) in enumerate(
             zip(self.decoder_rnn_layers, self.decoder_ffn_layers)
         ):
-            h, _ = rnn(h)
+            z_identity = z
 
             if self.norm:
-                h = self.decoder_rnn_norm[i](h)
+                z = self.decoder_rnn_norm[i](z)
 
-            h = proj(h)
+            y, _ = rnn(z)
+
+            if self.skip_con:
+                y = y + z_identity
+
+            y_identity = y
 
             if self.norm:
-                h = self.decoder_ffn_norm[i](h)
+                y = self.decoder_ffn_norm[i](y)
 
-        return h  # .contiguous().view(-1, self.hidden_dim)
+            z = proj(y)
+
+            if self.skip_con:
+                z = z + y_identity
+
+        return z  # .contiguous().view(-1, self.hidden_dim)
 
     @property
     def hyperparameters(self) -> dict[str, Any]:
@@ -791,8 +814,9 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
             "input_length": self.input_length,
             "input_channels": self.input_channels,
             "latent_dim": self.latent_dim,
-            "hidden_dims": self.hidden_dims,
+            "hidden_dim": self.hidden_dim,
             "proj_dims": self.proj_dims,
             "dropout": self.dropout,
+            "skip_con": self.skip_con,
             "norm": self.norm,
         }
