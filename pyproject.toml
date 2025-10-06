@@ -29,7 +29,7 @@ preprocessor_ratschlab = "rlhpd.data.ratschlab_preprocessor:main"
 # Model training
 train_vae = "rlhpd.training.vae:main"
 train_ratschlab_dpsom = "rlhpd.training.ratschlab_dpsom:main"
-train_tdpsom = "rlhpd.training.tdpsom:main"
+train_ratschlab_tdpsom = "rlhpd.training.ratschlab_tdpsom:main"
 
 tune_vae = "rlhpd.training.vae:tune"
 

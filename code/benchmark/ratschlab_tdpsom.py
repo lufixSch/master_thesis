@@ -9,7 +9,7 @@ from torch.utils.data import random_split
 from ..training import torch_deterministic, TDPSOMTrainingConfig
 from ..data import eICURatschlabDataset
 from ..const import PLOT_DIR, DATA_DIR
-from ..models import TDPSOM
+from ..models import RatschlabTDPSOM
 from ..plot import (
     som_usage,
     labeled_som,
@@ -27,7 +27,7 @@ BATCH_SIZE = 100
 
 def display_som(
     save_dir: Path,
-    model: TDPSOM,
+    model: RatschlabTDPSOM,
     train_input: torch.Tensor,
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
@@ -70,7 +70,7 @@ def display_som(
 
 def display_vae(
     save_dir: Path,
-    model: TDPSOM,
+    model: RatschlabTDPSOM,
     train_input: torch.Tensor,
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
@@ -173,7 +173,7 @@ def main():
     torch_deterministic(conf.random_seed)
 
     print("Loading Model...")
-    model = TDPSOM.load(args.model, args.device).eval()
+    model = RatschlabTDPSOM.load(args.model, args.device).eval()
 
     print("Loading Data...")
 

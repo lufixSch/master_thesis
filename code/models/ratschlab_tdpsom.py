@@ -14,7 +14,7 @@ from .ratschlab_dpsom import RatschlabDPSOM
 from .distributions import IndependentNormal
 
 
-class TDPSOM(nn.Module):
+class RatschlabTDPSOM(nn.Module):
     """TDPSOM Model"""
 
     _epoch = 0
@@ -64,7 +64,7 @@ class TDPSOM(nn.Module):
             device (str): The device the model is running on.
         """
 
-        super(TDPSOM, self).__init__()
+        super(RatschlabTDPSOM, self).__init__()
 
         self.device = device
         self.input_length = input_length

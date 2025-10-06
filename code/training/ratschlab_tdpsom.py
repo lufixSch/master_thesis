@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader, random_split
 from torch.utils.tensorboard import SummaryWriter
 
 from .util import grad_norm, print_invalid_values, torch_deterministic, TrainingConfig
-from ..models import TDPSOM
+from ..models import RatschlabTDPSOM
 from ..data import eICURatschlabDataset
 from ..const import DATA_DIR, MODEL_DIR, LOG_DIR
 
@@ -54,7 +54,7 @@ class TDPSOMTrainingConfig(TrainingConfig):
 def run_eval(
     name: str,
     epoch: int,
-    model: TDPSOM,
+    model: RatschlabTDPSOM,
     val_loader: DataLoader,
     batch_size: int,
     device: str,
@@ -123,7 +123,7 @@ def run_eval(
 
 
 def pretrain_vae(
-    model: TDPSOM,
+    model: RatschlabTDPSOM,
     epochs: int,
     train_loader: DataLoader,
     val_loader: DataLoader,
@@ -132,7 +132,7 @@ def pretrain_vae(
     device: str,
     writer: SummaryWriter,
     debug: bool,
-) -> TDPSOM:
+) -> RatschlabTDPSOM:
     """Pretrain VAE with ELBO loss"""
 
     model.init_optimizer()
@@ -212,7 +212,7 @@ def pretrain_vae(
 
 
 def initialize_som(
-    model: TDPSOM,
+    model: RatschlabTDPSOM,
     epochs: int,
     learning_rate: float,
     decay_factor: float,
@@ -224,7 +224,7 @@ def initialize_som(
     device: str,
     writer: SummaryWriter,
     debug: bool,
-) -> TDPSOM:
+) -> RatschlabTDPSOM:
     """Initialize SOM with standard clustering loss"""
 
     model.init_optimizer(learning_rate, decay_steps, decay_factor)
@@ -280,7 +280,7 @@ def initialize_som(
 
 
 def train_tdpsom(
-    model: TDPSOM,
+    model: RatschlabTDPSOM,
     train_loader: DataLoader,
     val_loader: DataLoader,
     batch_size: int = 128,
@@ -676,7 +676,7 @@ def main():
 
     ## Load/Initialize Model
     if args.checkpoint:
-        model = TDPSOM.load(
+        model = RatschlabTDPSOM.load(
             Path(args.checkpoint),
             beta=conf.beta,
             gamma=conf.gamma,
@@ -686,7 +686,7 @@ def main():
         )
     else:
         # Initialize model with specified parameters
-        model = TDPSOM(
+        model = RatschlabTDPSOM(
             latent_dim=conf.latent_dim,
             som_dim=(conf.som_dim, conf.som_dim),
             lstm_dim=conf.lstm_dim,

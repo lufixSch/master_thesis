@@ -177,6 +177,10 @@ class PSOM(Model):
         self.som_loss = self.som.loss
         self.dist_flat = self.som.dist_flat
 
+    @property
+    def feature_dim(self):
+        return self.som.feature_dim
+
     def soft_assignment(self, x: torch.Tensor):
         """Calculate the soft assingments between centroids and a
 
@@ -283,7 +287,7 @@ class PSOM(Model):
     def hyperparameters(self):
         return {
             "dim": self.som.dim,
-            "feature_dim": self.som.feature_dim,
+            "feature_dim": self.feature_dim,
             "alpha": self.alpha,
             "beta": self.beta,
             "gamma": self.gamma,
