@@ -3,8 +3,15 @@ Implementations of the different model architectures
 """
 
 from .ratschlab_dpsom import RatschlabDPSOM
-from .tdpsom import RatschlabTDPSOM
-from .vae import ProbVAE, MseVAE, FCNNEncoderDecoder, RnnEncoderDecoder, HybridRnnEncoderDecoder, EncoderDecoder
+from .ratschlab_tdpsom import RatschlabTDPSOM
+from .vae import (
+    ProbVAE,
+    MseVAE,
+    FCNNEncoderDecoder,
+    RnnEncoderDecoder,
+    HybridRnnEncoderDecoder,
+    EncoderDecoder,
+)
 
 __all__ = [
     "RatschlabDPSOM",
