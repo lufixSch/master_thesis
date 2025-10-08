@@ -94,13 +94,14 @@ def run_eval(
         # Evaluate Model
         for i, (batch, _) in enumerate(val_loader):
             x = batch.to(device)
-            x_hat_mean, x_hat_std, z_mean, z_log_var, _ = model(x)
+            x_hat_mean, x_hat_std, z_mean, z_log_var, z = model(x)
             losses = model.dpsom_loss(
                 x,
                 x_hat_mean,
                 x_hat_std,
                 z_mean,
                 z_log_var,
+                z,
                 target_p[i * batch_size : (i + 1) * batch_size],
             )
 
@@ -235,9 +236,7 @@ def pretrain_vae(
         print(f"Val Loss: {avg_val_loss:.4f}")
         print("-" * 50)
 
-    model.save(
-        model_dir / "vae_pretrained.pth",
-    )
+    model.save(model_dir / "vae_pretrained.pth")
 
     print(f"Best Train Loss: {best_train_loss[1]:.4f} (Epoch: {best_train_loss[0]})")
     print(f"Best Val Loss: {best_val_loss[1]:.4f} (Epoch: {best_val_loss[0]})")
@@ -479,6 +478,7 @@ def train_ratschlab_dpsom(
                 x_hat_log_var,
                 z_mean,
                 z_log_var,
+                z,
                 target_p[i * conf.batch_size : (i + 1) * conf.batch_size],
             )
             loss = losses[0]  # Total Loss
@@ -775,6 +775,8 @@ def main():
     writer = SummaryWriter(log_dir)
 
     ## Load/Initialize Model
+    print("Loading Model...")
+
     if args.from_vae:
         vae, _ = ProbVAE.load(args.from_vae, args.device)
         model = RatschlabDPSOM.from_vae(
@@ -787,6 +789,9 @@ def main():
             conf.kl_weight,
         )
         model.to(args.device)
+
+        # Save VAE checkpoint for reproducebility
+        model.save(model_dir / "vae_pretrained.pth")
 
         # Adjust config
         conf.latent_dim = vae.latent_dim

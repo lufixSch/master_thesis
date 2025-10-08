@@ -1,6 +1,6 @@
 from .util import grad_norm, torch_deterministic
 from .ratschlab_dpsom import train_ratschlab_dpsom, RatschlabDPSOMTrainingConfig
-from .tdpsom import train_tdpsom, TDPSOMTrainingConfig
+from .ratschlab_tdpsom import train_tdpsom, TDPSOMTrainingConfig
 from .vae import train_vae, VaeTrainingConfig
 
 __all__ = [

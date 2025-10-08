@@ -263,6 +263,7 @@ class RatschlabDPSOM(Model):
         x_hat_std: torch.Tensor,
         z_mean: torch.Tensor,
         z_log_var: torch.Tensor,
+        z: torch.Tensor,
         p: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the total loss for the DPSOM model.
@@ -273,6 +274,7 @@ class RatschlabDPSOM(Model):
             x_hat_std (torch.Tensor): Reconstructed input standard deviation tensor.
             z_mean (torch.Tensor): Latent mean tensor.
             z_log_var (torch.Tensor): Latent log variance tensor.
+            z (torch.Tensor): Sampled latent variable.
             p (torch.Tensor): Target distribution
 
         Returns:
@@ -285,7 +287,7 @@ class RatschlabDPSOM(Model):
         """
 
         # Sample latent embedding
-        z = self.sample(z_mean, z_log_var)
+        # z = self.sample(z_mean, z_log_var)
 
         # Compute VAE Loss
         vae_loss, recon_loss, kl_div = self.vae_loss(
@@ -413,7 +415,7 @@ class RatschlabDPSOM(Model):
     @property
     def hyperparameters(self) -> dict[str, Any]:
         return {
-            "vae": self.vae.hypermarameters,
+            "vae": self.vae.hyperparameters,
             "som_dim": self.som_dim,
             "alpha": self.alpha,
             "beta": self.beta,
