@@ -35,22 +35,18 @@ def display_som(
 ):
     """Display different SOM metrics"""
 
-    val_centroids = np.array([])
-    for i in range(0, val_input.shape[0], BATCH_SIZE):
-        batch = val_input[i : i + BATCH_SIZE]
-        batch_rows, batch_cols = model.centroid(batch)
-        batch_centroids = np.stack(
-            [batch_rows.flatten().cpu(), batch_cols.flatten().cpu()], axis=1
-        )
-        val_centroids = (
-            batch_centroids
-            if i == 0
-            else np.concatenate([val_centroids, batch_centroids], axis=0)
-        )
-
-    som_usage(val_centroids, dim=model.som_dim)
-    savefig(save_dir / "som_usage.pdf")
-    plt.clf()
+    # val_centroids = np.array([])
+    # for i in range(0, val_input.shape[0], BATCH_SIZE):
+    #     batch = val_input[i : i + BATCH_SIZE]
+    #     batch_rows, batch_cols = model.centroid(batch)
+    #     batch_centroids = np.stack(
+    #         [batch_rows.flatten().cpu(), batch_cols.flatten().cpu()], axis=1
+    #     )
+    #     val_centroids = (
+    #         batch_centroids
+    #         if i == 0
+    #         else np.concatenate([val_centroids, batch_centroids], axis=0)
+    #     )
 
     train_centroids = np.array([])
     for i in range(0, train_input.shape[0], BATCH_SIZE):
@@ -65,10 +61,20 @@ def display_som(
             else np.concatenate([train_centroids, batch_centroids], axis=0)
         )
 
+    som_usage(train_centroids, dim=model.som_dim)
+    savefig(save_dir / "som_usage.pdf")
+    plt.clf()
+
     full_score_1 = train_labels.flatten(0, 1).cpu().numpy()[:, 0]
     print(f"Average 'full_score_1': {full_score_1.mean()}")
     labeled_som(train_centroids, full_score_1, dim=model.som_dim)
     savefig(save_dir / "som_full_score_1.pdf")
+    plt.clf()
+
+    unit_discharge_expired_24 = train_labels.flatten(0, 1).cpu().numpy()[:, 11]
+    print(f"Average 'unit_discharge_expired_24': {unit_discharge_expired_24.mean()}")
+    labeled_som(train_centroids, unit_discharge_expired_24, dim=model.som_dim)
+    savefig(save_dir / "som_unit_discharge_expired_24.pdf")
     plt.clf()
 
 

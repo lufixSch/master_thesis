@@ -45,7 +45,6 @@ def display_vae(
     savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
 
-    feature_mean = val_input.mean(dim=0).mean(dim=0).cpu().numpy()
     for i in range(3):
         # Choose a random row from input and x_hat for reconstruction plot
         idx = np.random.randint(0, val_input.shape[0])
