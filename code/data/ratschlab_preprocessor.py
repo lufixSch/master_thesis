@@ -25,8 +25,6 @@ from ..const import DATA_DIR
 
 NORM_VALUES_URL = "https://github.com/ratschlab/dpsom/raw/refs/heads/master/data/time_grid/normalization_values.h5"
 
-RESULT_DIR = DATA_DIR / "eicu" / "ratschlab_preproc"
-
 TABLES = [
     "admissionDrug",
     "admissionDx",
@@ -162,27 +160,27 @@ def parmap_batch_generator(
     ).fillna(0)
 
     # Fetch 5th and 95th quantile to clamp outliers
-    # NOTE: This is not part of the original code but I believe 
+    # NOTE: This is not part of the original code but I believe
     # this was still part of the preprocessing pipeline as it is stated in Section 4.3.1 of
     # https://www.research-collection.ethz.ch/entities/publication/de52a7f8-74e3-42a5-be7a-0191e15fb375
     #
     min = []
     max = []
     with open(quantiles, mode="r") as f:
-         quantiles_dict = json.load(f)
-    
+        quantiles_dict = json.load(f)
+
     for col in data_frame.columns:
         # Ignore patient id or timestamp
         if col in ["patientunitstayid", "ts"]:
             min.append(data_frame[col].min())
             max.append(data_frame[col].max())
             continue
-    
+
         if str(col).startswith("vs"):
             col = "periodic" + str(col).lstrip("vs")
         elif str(col).startswith("avs"):
             col = "aperiodic" + str(col).lstrip("avs")
-    
+
         min.append(quantiles_dict[col][4])
         max.append(quantiles_dict[col][-5])
 
@@ -539,13 +537,21 @@ def main():
 
     # path of the labels of the mins/scales
     if not Path(args.normalization_values).exists():
-        raise ValueError(f"Normalization Values missing. Download from {NORM_VALUES_URL} and rerun with --skip argument")
+        raise ValueError(
+            f"Normalization Values missing. Download from {NORM_VALUES_URL} and rerun with --skip argument"
+        )
 
-    mins_dynamic = pd.read_hdf(args.normalization_values,"mins_dynamic")
+    mins_dynamic = pd.read_hdf(args.normalization_values, "mins_dynamic")
     scales_dynamic = pd.read_hdf(args.normalization_values, "scales_dynamic")
 
     data, labels = parmap_batch_generator(
-        data_total, endpoints_total, mins_dynamic, scales_dynamic, quantiles, max_n_step=72, n_cpu=args.n_cpu
+        data_total,
+        endpoints_total,
+        mins_dynamic,
+        scales_dynamic,
+        quantiles,
+        max_n_step=72,
+        n_cpu=args.n_cpu,
     )
     labels = np.array(labels)
     data = np.array(data)

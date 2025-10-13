@@ -4,8 +4,8 @@ import typing
 from pathlib import Path
 
 import pandas as pd
-from pandas import DataFrame, read_csv, read_hdf
-from numpy import float64, int32, int64, uint32, uint8
+from pandas import DataFrame, Series, read_csv, read_hdf
+from numpy import float16, float32, float64, int32, int64, uint32, uint8
 from pandas.io.parsers import TextFileReader
 from pandas.io.pytables import TableIterator
 
@@ -131,25 +131,29 @@ EICU_DTYPES = {
         "treatmentstring": "category",
     },
     "vitalAperiodic": {"vitalaperiodicid": uint32},
+    # Int/UInt types would be more efficient
+    # but require nullable integers, which are not supported when saving to hdf
+    # See: https://github.com/pandas-dev/pandas/issues/26144
+    # Workaround: Use float32 which still provides full integer precision for the value range (float16 is not supported)
     "vitalPeriodic": {
         "vitalperiodicid": uint32,
         "observationoffset": int64,
         "temperature": float64,
-        "sao2": float64,
-        "heartrate": float64,
-        "respiration": float64,
-        "cvp": float64,
-        "etco2": float64,
-        "systemicsystolic": float64,
-        "systemicdiastolic": float64,
-        "systemicmean": float64,
-        "pasystolic": float64,
-        "padiastolic": float64,
-        "pamean": float64,
+        "sao2": float32,  # "UInt8",
+        "heartrate": float32,  # "UInt16",
+        "respiration": float32,  # "UInt16",
+        "cvp": float32,  # "Int16",
+        "etco2": float32,  # "UInt16",
+        "systemicsystolic": float32,  # "Int16",
+        "systemicdiastolic": float32,  # "Int16",
+        "systemicmean": float32,  # "Int16",
+        "pasystolic": float32,  # "Int16",
+        "padiastolic": float32,  # "Int16",
+        "pamean": float32,  # "Int16",
         "st1": float64,
         "st2": float64,
         "st3": float64,
-        "icp": float64,
+        "icp": float32,  # "Int16",
     },
 }
 
@@ -209,6 +213,7 @@ def load_eicu_hdf(
     location: Path = DATA_DIR / "eicu" / "hdf",
     key: str = "data",
     where: str | None = None,
+    columns: list[str] | None = None,
 ) -> DataFrame:
     """Load a table from the eICU dataset in HDF format.
 
@@ -217,13 +222,17 @@ def load_eicu_hdf(
         location: Path to the directory containing the eICU HDF data (default is DATA_DIR / "eicu" / "hdf").
         key: The key within the HDF file to load (default is "data").
         where: A Numexpr expression to filter rows (optional).
+        columns: List of columns to load (loads all columns if None).
 
     Returns:
         A pandas DataFrame containing the loaded data.
     """
 
     return typing.cast(
-        DataFrame, read_hdf(location / f"{name}.h5", key=key, mode="r", where=where)
+        DataFrame,
+        read_hdf(
+            location / f"{name}.h5", key=key, mode="r", where=where, columns=columns
+        ),
     )
 
 
@@ -233,6 +242,7 @@ def load_eicu_hdf_chunks(
     key: str = "data",
     chunksize: int = 10000,
     where: str | None = None,
+    columns: list[str] | None = None,
 ) -> TableIterator:
     """Load a table from the eICU dataset in HDF format in chunks.
 
@@ -242,6 +252,7 @@ def load_eicu_hdf_chunks(
         key: The key within the HDF file to load (default is "data").
         chunksize: Number of rows per chunk.
         where: A Numexpr expression to filter rows (optional).
+        columns: List of columns to load (loads all columns if None).
 
     Yields:
         An iterator of pandas DataFrames containing the loaded data chunks.
@@ -254,6 +265,7 @@ def load_eicu_hdf_chunks(
         where=where,
         iterator=True,
         chunksize=chunksize,
+        columns=columns,
     )
 
 
@@ -261,7 +273,7 @@ def convert_eicu_csv_to_hdf(
     source: Path,
     dest: Path,
     tables: list[str],
-    large_tables: list[str],
+    large_tables: list[str] = [],
     dset_key: str = "data",
     chunksize: int = 10000,
     compression_level: int = 5,
@@ -330,3 +342,109 @@ def convert_eicu_csv_to_hdf(
                 store.append(
                     dset_key, chunk, format="table", data_columns=["patientunitstayid"]
                 )
+
+
+def convert_eicu_lab_table(df: DataFrame) -> DataFrame:
+    """Converts the eICU lab table into a format similar to vitalPeriodic and vitalAperidoic.
+
+    NOTE: This will only retain the following columns: "patientunitstayid", "labresultoffset", "labresult" and "labname"
+    """
+
+    df = typing.cast(DataFrame, df[["labname", "labresult"]])
+    df = df.pivot_table(columns="labname", index=df.index, observed=False)
+    df.columns = df.columns.get_level_values(1)
+
+    df.index = pd.MultiIndex.from_tuples(
+        df.index, names=["patientunitstayid", "labresultoffset"]
+    )
+
+    return df
+
+
+class eICUTable:
+    """Wrapper to load eICU table from HDF without passing the same arguments every time
+
+    NOTE: Caching only applies to the `load` method
+    """
+
+    def __init__(
+        self,
+        name: str,
+        location: Path = DATA_DIR / "eicu" / "hdf",
+        key: str = "data",
+        chunksize: int = 10000,
+        cache: bool = False,
+    ) -> None:
+        self.name = name
+        self.location = location
+        self.key = key
+        self.chunksize = chunksize
+
+        self.cache = cache
+        self._df = None
+
+    def _set_index(self, df: DataFrame) -> DataFrame:
+        df = df.set_index("patientunitstayid")
+
+        return df
+
+    @property
+    def path(self):
+        return (self.location / f"{self.name}.h5",)
+
+    def load(self, columns: list[str] | None = None) -> DataFrame:
+        """Load whole table"""
+
+        if self.cache:
+            if self._df is None:
+                self._df = self._set_index(
+                    load_eicu_hdf(self.name, self.location, self.key)
+                )
+
+            return typing.cast(DataFrame, self._df[columns])
+
+        return self._set_index(
+            load_eicu_hdf(self.name, self.location, self.key, columns=columns)
+        )
+
+    def where(self, selector: str, columns: list[str] | None = None) -> DataFrame:
+        """Filter rows with given numexpr"""
+
+        return self._set_index(
+            load_eicu_hdf(self.name, self.location, self.key, selector, columns)
+        )
+
+
+class eICUTimeseriesTable(eICUTable):
+    """Special wrapper for timeseries eICU tables"""
+
+    def __init__(
+        self,
+        name: str,
+        ts_column: str,
+        location: Path = DATA_DIR / "eicu" / "hdf",
+        key: str = "data",
+        chunksize: int = 10000,
+        cache: bool = False,
+    ) -> None:
+        super().__init__(name, location, key, chunksize, cache)
+
+        self.ts_column = ts_column
+
+    def _set_index(self, df: DataFrame) -> DataFrame:
+        if self.ts_column in df.columns:
+            df = df.set_index(
+                [
+                    "patientunitstayid",
+                    pd.to_timedelta(
+                        typing.cast(Series, df[self.ts_column]), unit="min"
+                    ),
+                ],
+            )
+            df.index.names = ["patientunitstayid", "time"]
+
+            df = df.sort_index()
+        else:
+            df = df.set_index("patientunitstayid")
+
+        return df
