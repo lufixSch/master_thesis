@@ -84,6 +84,13 @@ def default(parser: ArgumentParser):
         help="Number of processes to use for parallel processing",
     )
 
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=1000,
+        help="Number of patients per batch when handling operations with high memory requirements. A larger batch size will lead to faster processing at the cost of a higher memory usage.",
+    )
+
     # HDF conversion configuration
     parser.add_argument(
         "--tables",
@@ -152,4 +159,38 @@ def default(parser: ArgumentParser):
         type=float,
         default=0.1,
         help="Minimum percentage of patients that must have a variable for it to be included (in decimal - i.e. 1.0 = 100%%)",
+    )
+
+    # Timegrid imputation
+    parser.add_argument(
+        "--timegrid-frequency",
+        type=str,
+        default="5min",
+        help="Sampling frequency of the intermediate timegrid",
+    )
+    parser.add_argument(
+        "--periodic-timegrid-fill-limit",
+        type=int,
+        default=12,
+        help="Maximum number of steps to forward fill NaN values in the timegrid for vitalPeriodic data",
+    )
+    parser.add_argument(
+        "--aperiodic-timegrid-fill-limit",
+        type=int,
+        default=12,
+        help="Maximum number of steps to forward fill NaN values in the timegrid for vitalAperiodic data",
+    )
+    parser.add_argument(
+        "--lab-timegrid-fill-limit",
+        type=int,
+        default=12 * 24,
+        help="Maximum number of steps to forward fill NaN values in the timegrid for lab data",
+    )
+
+    # Final Dataset
+    parser.add_argument(
+        "--sampling-frequency",
+        type=str,
+        default="30min",
+        help="Sampling frequency of the resulting dataset. Period must be larger or equal to '--timegrid-frequency'",
     )

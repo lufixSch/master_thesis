@@ -1,7 +1,7 @@
 import gc
 import typing
 import numpy as np
-from pandas import DataFrame, IndexSlice, Series
+from pandas import Series
 import parmap
 
 from .tables import eICUTable

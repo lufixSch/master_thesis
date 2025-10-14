@@ -3,6 +3,7 @@ from .som import labeled_som, som_usage
 from .reconstruction import reconstruction_error, reconstruction_sequence
 from .latent_space import latent_space_pca, latent_space_tsne
 from .util import savefig
+from .timeseries import timeseries_multiple
 
 __all__ = [
     "histograms_with_percentile",
@@ -13,4 +14,5 @@ __all__ = [
     "savefig",
     "latent_space_pca",
     "latent_space_tsne",
+    "timeseries_multiple",
 ]

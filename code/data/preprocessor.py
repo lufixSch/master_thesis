@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 from enum import Enum
 
+import pandas as pd
+from pandas import DataFrame
+
 from .tables import (
     convert_eicu_csv_to_hdf,
     eICUTable,
@@ -11,6 +14,7 @@ from .tables import (
 )
 from .patients import PatientFilterOptions, filter_patients, get_all_patients_with_vital
 from .variables import filter_variables, compute_quantiles
+from .timeseries import TableInfo, resample_timeseries_tables
 from . import _preprocessor_args as cli_args
 
 
@@ -47,6 +51,41 @@ def should_skip(
     print_step(f"Skipping: {task}" if should_skip else task)
 
     return should_skip
+
+
+def save_hdf(
+    df: DataFrame,
+    out: Path,
+    key: str,
+    complevel: int = 5,
+    complib: str = "blosc:lz4",
+    chunksize: int | None = None,
+):
+    """Save a HDF file to the given path"""
+
+    if chunksize:
+        with pd.HDFStore(
+            out,
+            mode="w",
+            complevel=complevel,
+            complib=complib,
+        ) as store:
+            for i in range(0, len(df), chunksize):
+                chunk = df.iloc[i : i + chunksize]
+                store.append(
+                    key, chunk, format="table", data_columns=["patientunitstayid"]
+                )
+
+    else:
+        df.to_hdf(
+            out,
+            key=key,
+            mode="w",
+            format="table",
+            data_columns=["patientunitstayid"],
+            complevel=complevel,
+            complib=complib,
+        )
 
 
 def main():
@@ -104,15 +143,7 @@ def main():
     if not should_skip("Transform 'lab' table", skip, skipped_steps, [res_path]):
         lab_df = convert_eicu_lab_table(lab_table.load())
         lab_df = lab_df.reset_index()
-        lab_df.to_hdf(
-            res_path,
-            key=dset_key,
-            mode="w",
-            format="table",
-            data_columns=["patientunitstayid"],
-            complevel=5,
-            complib="blosc:lz4",
-        )
+        save_hdf(lab_df, res_path, dset_key)
     else:
         skipped_steps.append(PreprocessorSteps.TRANSFORM_LAB_TABLE)
 
@@ -263,7 +294,7 @@ def main():
             aperiodic_quantiles = data["aperiodic"]
             lab_quantiles = data["lab"]
 
-    # Compute normalization values
+    # Compute normalization and normal values
     res_path = out_dir / "normalization.json"
     periodic_normalization: dict[str, dict[str, float]] = {}
     aperiodic_normalization: dict[str, dict[str, float]] = {}
@@ -280,6 +311,9 @@ def main():
         periodic_normalization["max"] = {
             var: q[-5] for var, q in periodic_quantiles.items()
         }
+        periodic_normalization["normal"] = {
+            var: q[5] for var, q in periodic_quantiles.items()
+        }
 
         aperiodic_normalization["min"] = {
             var: q[4] for var, q in aperiodic_quantiles.items()
@@ -287,9 +321,13 @@ def main():
         aperiodic_normalization["max"] = {
             var: q[-5] for var, q in aperiodic_quantiles.items()
         }
+        aperiodic_normalization["normal"] = {
+            var: q[5] for var, q in aperiodic_quantiles.items()
+        }
 
         lab_normalization["min"] = {var: q[4] for var, q in lab_quantiles.items()}
         lab_normalization["max"] = {var: q[-5] for var, q in lab_quantiles.items()}
+        lab_normalization["normal"] = {var: q[5] for var, q in lab_quantiles.items()}
 
         with open(res_path, mode="x") as f:
             json.dump(
@@ -351,18 +389,49 @@ def main():
         with open(res_path, mode="r") as f:
             data = json.load(f)
 
-            periodic_normalization = data["periodic"]
-            aperiodic_normalization = data["aperiodic"]
-            lab_normalization = data["lab"]
+            periodic_outliers = data["periodic"]
+            aperiodic_outliers = data["aperiodic"]
+            lab_outliers = data["lab"]
 
     # Create time grid from continous variables
-    res_path = out_dir / "timegrid.hdf"
-    if not should_skip("Create Timegrid", skip, skipped_steps, [res_path]):
-        pass
+    res_path = out_dir / "timeGrid.h5"
+    if not should_skip(
+        "Create Timegrid",
+        skip,
+        skipped_steps,
+        [res_path],
+    ):
+        df = resample_timeseries_tables(
+            patients,
+            [
+                TableInfo(
+                    periodic_vars,
+                    [periodic_normalization["normal"][var] for var in periodic_vars],
+                    vital_periodic_table,
+                    args.periodic_timegrid_fill_limit
+                ),
+                TableInfo(
+                    aperiodic_vars,
+                    [aperiodic_normalization["normal"][var] for var in aperiodic_vars],
+                    vital_aperiodic_table,
+                    args.aperiodic_timegrid_fill_limit
+                ),
+                TableInfo(
+                    lab_vars,
+                    [lab_normalization["normal"][var] for var in lab_vars],
+                    lab_table,
+                    args.lab_timegrid_fill_limit
+                ),
+            ],
+            args.timegrid_frequency,
+            n_cpu,
+        )
+
+        # Save in chunks to reduce memory usage
+        save_hdf(df, res_path, dset_key, chunksize=chunksize)
+        del df
     else:
         skipped_steps.append(PreprocessorSteps.TIME_GRID)
-        # Load results
-        pass
 
     # Create data from static variables
     res_path = out_dir / "static.hdf"

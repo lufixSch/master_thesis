@@ -4,7 +4,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def reconstruction_error(original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray):
+def reconstruction_error(
+    original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray
+):
     """Plot reconstruction error between original and reconstructed data using box plots.
 
     Args:
@@ -56,7 +58,6 @@ def reconstruction_sequence(
         axis.set_xlabel("Time Step")
         axis.set_ylabel("Value")
         axis.legend()
-        axis.grid(True)
         axis.grid(True)
 
     # Add global legend
