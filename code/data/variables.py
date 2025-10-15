@@ -304,28 +304,17 @@ def _compute_timeseries_quantiles(
 def compute_quantiles(
     patients: list[int],
     quantiles: list[float],
-    vital_periodic_vars: list[str],
-    vital_aperiodic_vars: list[str],
-    lab_vars: list[str],
-    vital_periodic_table: eICUTable,
-    vital_aperiodic_table: eICUTable,
-    lab_table: eICUTable,
-) -> tuple[dict[str, list[float]], dict[str, list[float]], dict[str, list[float]]]:
+    vars: list[list[str]],
+    tables: list[eICUTable],
+) -> list[dict[str, list[float]]]:
     """Compute the given quantiles for all variables"""
 
-    quantiles_periodic = _compute_timeseries_quantiles(
-        patients, quantiles, vital_periodic_vars, vital_periodic_table
-    )
-    gc.collect()
+    results = []
 
-    quantiles_aperiodic = _compute_timeseries_quantiles(
-        patients, quantiles, vital_aperiodic_vars, vital_aperiodic_table
-    )
-    gc.collect()
+    for table_vars, table in zip(vars, tables):
+        results.append(
+            _compute_timeseries_quantiles(patients, quantiles, table_vars, table)
+        )
+        gc.collect()
 
-    quantiles_lab = _compute_timeseries_quantiles(
-        patients, quantiles, lab_vars, lab_table
-    )
-    gc.collect()
-
-    return (quantiles_periodic, quantiles_aperiodic, quantiles_lab)
+    return results

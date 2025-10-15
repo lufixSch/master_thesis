@@ -2,6 +2,7 @@ from argparse import ArgumentDefaultsHelpFormatter, ArgumentParser
 import json
 from pathlib import Path
 from enum import Enum
+from typing import Any
 
 import pandas as pd
 from pandas import DataFrame
@@ -15,20 +16,24 @@ from .tables import (
 from .patients import PatientFilterOptions, filter_patients, get_all_patients_with_vital
 from .variables import filter_variables, compute_quantiles
 from .timeseries import TableInfo, resample_timeseries_tables
-from . import _preprocessor_args as cli_args
+from .static import static_encoding_values_bulk, static_join_tables
+from .hybrid import hybrid_encoding_values_bulk
+from . import _preprocessor_args as cli_args, _preprocessor_defaults as defaults
 
 
 class PreprocessorSteps(Enum):
     TRANSFORM_LAB_TABLE = -1
     GET_PATIENTS = 0
-    FILTER_VARIABLES = 1
-    FILTER_PATIENTS = 2
-    QUANTILES = 3
-    NORMLIZATION = 4
-    OUTLIERS = 5
-    TIME_GRID = 6
-    STATIC = 7
-    LABELS = 8
+    SELECT_TIMESERIES_VARIABLES = 1
+    SELECT_STATIC_VARIABLES = 2
+    SELECT_LABEL_VARIABLES = 3
+    FILTER_PATIENTS = 4
+    TIMESERIES_ENCODING = 5
+    STATIC_ENCODING = 6
+    LABEL_ENCODING = 7
+    TIME_GRID = 8
+    STATIC = 9
+    LABELS = 10
 
 
 def print_step(text: str):
@@ -176,13 +181,13 @@ def main():
 
     print(f"Collected {len(patients)} Patients")
 
-    # Filter variables based on inclusion criteria
-    res_path = out_dir / "variables.json"
+    # Select timeseries variables based on inclusion criteria
+    res_path = out_dir / "timeseries_variables.json"
     periodic_vars: list[str]
     aperiodic_vars: list[str]
     lab_vars: list[str]
     if not should_skip(
-        "Filter Variables",
+        "Select Timeseries Variables",
         skip,
         skipped_steps,
         [res_path],
@@ -208,7 +213,7 @@ def main():
             )
 
     else:
-        skipped_steps.append(PreprocessorSteps.FILTER_VARIABLES)
+        skipped_steps.append(PreprocessorSteps.SELECT_TIMESERIES_VARIABLES)
 
         with open(res_path, mode="r") as f:
             data = json.load(f)
@@ -217,11 +222,65 @@ def main():
             lab_vars = data["lab"]
 
     print(
-        f"Collected Variables: {len(periodic_vars) + len(aperiodic_vars) + len(lab_vars)}"
+        f"Collected Timeseries Variables: {len(periodic_vars) + len(aperiodic_vars) + len(lab_vars)}"
     )
     print(f"| vitalPeriodic: {len(periodic_vars)}")
     print(f"| vitalAperiodic: {len(aperiodic_vars)}")
     print(f"| lab: {len(lab_vars)}")
+
+    # Load selection of static variables or use default
+    res_path = out_dir / "static_variables.json"
+    static_variables: dict[str, list[dict[str, Any]]]
+    if not should_skip(
+        "Select Static Variables",
+        skip,
+        skipped_steps,
+        [res_path],
+    ):
+        static_variables = defaults.STATIC_VARIABLES
+        with open(res_path, mode="x") as f:
+            json.dump(
+                defaults.STATIC_VARIABLES,
+                f,
+                indent=2,
+            )
+
+    else:
+        skipped_steps.append(PreprocessorSteps.SELECT_STATIC_VARIABLES)
+
+        with open(res_path, mode="r") as f:
+            static_variables = json.load(f)
+
+    print(f"Collected Static Variables: {sum([len(tab) for tab in static_variables])}")
+    for name, items in static_variables.items():
+        print(f"| {name}: {len(items)}")
+
+    # Load selection of label variables or use default
+    res_path = out_dir / "label_variables.json"
+    label_variables: dict[str, list[dict[str, Any]]]
+    if not should_skip(
+        "Select Label Variables",
+        skip,
+        skipped_steps,
+        [res_path],
+    ):
+        label_variables = defaults.LABEL_VARIABLES
+        with open(res_path, mode="x") as f:
+            json.dump(
+                label_variables,
+                f,
+                indent=2,
+            )
+
+    else:
+        skipped_steps.append(PreprocessorSteps.SELECT_LABEL_VARIABLES)
+
+        with open(res_path, mode="r") as f:
+            label_variables = json.load(f)
+
+    print(f"Collected Label Variables: {sum([len(tab) for tab in label_variables])}")
+    for name, items in label_variables.items():
+        print(f"| {name}: {len(items)}")
 
     # Filter patients based on data quality
     # res_path = out_dir / "filtered_patients.json"
@@ -253,145 +312,118 @@ def main():
     #
     # print(f"{len(patients)} Patients remaining")
 
-    # Compute quantiles to remove outliers
-    res_path = out_dir / "quantiles.json"
-    periodic_quantiles: dict[str, list[float]]
-    aperiodic_quantiles: dict[str, list[float]]
-    lab_quantiles: dict[str, list[float]]
+    # Compute encoding values for timeseries variables
+    res_path = out_dir / "timeseries_encoding.json"
+    timeseries_encoding: dict[str, dict[str, dict[str, float]]]
     if not should_skip(
-        "Compute Quantiles",
+        "Compute encoding values for timeseries variables",
         skip,
         skipped_steps,
         [res_path],
     ):
-        periodic_quantiles, aperiodic_quantiles, lab_quantiles = compute_quantiles(
+        quantiles = compute_quantiles(
             patients,
-            [0.01, 0.02, 0.03, 0.04, 0.05, 0.5, 0.95, 0.96, 0.97, 0.98, 0.99],
-            periodic_vars,
-            aperiodic_vars,
-            lab_vars,
-            vital_periodic_table,
-            vital_aperiodic_table,
-            lab_table,
+            [0.01, 0.05, 0.5, 0.95, 0.99],
+            [periodic_vars, aperiodic_vars, lab_vars],
+            [vital_periodic_table, vital_aperiodic_table, lab_table],
         )
+        timeseries_encoding = {
+            name: {
+                var: {
+                    "min": q[1],
+                    "max": q[-2],
+                    "normal": q[2],
+                    "outlier_min": q[1],
+                    "outlier_max": q[-1],
+                }
+                for var, q in table_quantiles.items()
+            }
+            for name, table_quantiles in zip(
+                ["vitalPeriodic", "vitalAperiodic", "lab"], quantiles
+            )
+        }
 
         with open(res_path, mode="x") as f:
             json.dump(
-                {
-                    "periodic": periodic_quantiles,
-                    "aperiodic": aperiodic_quantiles,
-                    "lab": lab_quantiles,
-                },
+                timeseries_encoding,
                 f,
                 indent=2,
             )
     else:
-        skipped_steps.append(PreprocessorSteps.QUANTILES)
+        skipped_steps.append(PreprocessorSteps.TIMESERIES_ENCODING)
 
         with open(res_path, mode="r") as f:
-            data = json.load(f)
-            periodic_quantiles = data["periodic"]
-            aperiodic_quantiles = data["aperiodic"]
-            lab_quantiles = data["lab"]
+            timeseries_encoding = json.load(f)
 
-    # Compute normalization and normal values
-    res_path = out_dir / "normalization.json"
-    periodic_normalization: dict[str, dict[str, float]] = {}
-    aperiodic_normalization: dict[str, dict[str, float]] = {}
-    lab_normalization: dict[str, dict[str, float]] = {}
+    static_tables = {
+        table: eICUTable(table, hdf_dir, dset_key, chunksize)
+        for table in set(static_variables.keys()).union(label_variables.keys())
+    }
+    """Contains all tables required for static data or labels"""
+
+    # Compute encoding values for static variables
+    res_path = out_dir / "static_encoding.json"
+    static_encoding: dict[str, list[dict[str, Any]]]
     if not should_skip(
-        "Compute Normalization",
+        "Compute encoding values for static variables",
         skip,
         skipped_steps,
         [res_path],
     ):
-        periodic_normalization["min"] = {
-            var: q[4] for var, q in periodic_quantiles.items()
-        }
-        periodic_normalization["max"] = {
-            var: q[-5] for var, q in periodic_quantiles.items()
-        }
-        periodic_normalization["normal"] = {
-            var: q[5] for var, q in periodic_quantiles.items()
-        }
-
-        aperiodic_normalization["min"] = {
-            var: q[4] for var, q in aperiodic_quantiles.items()
-        }
-        aperiodic_normalization["max"] = {
-            var: q[-5] for var, q in aperiodic_quantiles.items()
-        }
-        aperiodic_normalization["normal"] = {
-            var: q[5] for var, q in aperiodic_quantiles.items()
-        }
-
-        lab_normalization["min"] = {var: q[4] for var, q in lab_quantiles.items()}
-        lab_normalization["max"] = {var: q[-5] for var, q in lab_quantiles.items()}
-        lab_normalization["normal"] = {var: q[5] for var, q in lab_quantiles.items()}
+        static_encoding = {}
+        for table, vars in static_variables.items():
+            static_encoding.update(
+                {
+                    var["name"]: config
+                    for var, config in zip(
+                        vars, static_encoding_values_bulk(static_tables[table], vars)
+                    )
+                }
+            )
 
         with open(res_path, mode="x") as f:
             json.dump(
-                {
-                    "periodic": periodic_normalization,
-                    "aperiodic": aperiodic_normalization,
-                    "lab": lab_normalization,
-                },
+                static_encoding,
                 f,
                 indent=2,
             )
     else:
-        skipped_steps.append(PreprocessorSteps.NORMLIZATION)
+        skipped_steps.append(PreprocessorSteps.STATIC_ENCODING)
 
         with open(res_path, mode="r") as f:
-            data = json.load(f)
+            static_encoding = json.load(f)
 
-            periodic_normalization = data["periodic"]
-            aperiodic_normalization = data["aperiodic"]
-            lab_normalization = data["lab"]
-
-    # Compute outlier values
-    res_path = out_dir / "outliers.json"
-    periodic_outliers: dict[str, dict[str, float]] = {}
-    aperiodic_outliers: dict[str, dict[str, float]] = {}
-    lab_outliers: dict[str, dict[str, float]] = {}
+    # Compute encoding values for label variables
+    res_path = out_dir / "label_encoding.json"
+    label_encoding: dict[str, list[dict[str, Any]]]
     if not should_skip(
-        "Compute Outliers",
+        "Compute encoding values for static variables",
         skip,
         skipped_steps,
         [res_path],
     ):
-        periodic_outliers["min"] = {var: q[4] for var, q in periodic_quantiles.items()}
-        periodic_outliers["max"] = {var: q[-5] for var, q in periodic_quantiles.items()}
-
-        aperiodic_outliers["min"] = {
-            var: q[4] for var, q in aperiodic_quantiles.items()
-        }
-        aperiodic_outliers["max"] = {
-            var: q[-5] for var, q in aperiodic_quantiles.items()
-        }
-
-        lab_outliers["min"] = {var: q[4] for var, q in lab_quantiles.items()}
-        lab_outliers["max"] = {var: q[-5] for var, q in lab_quantiles.items()}
+        label_encoding = {}
+        for table, vars in label_variables.items():
+            label_encoding.update(
+                {
+                    var["name"]: config
+                    for var, config in zip(
+                        vars, hybrid_encoding_values_bulk(static_tables[table], vars)
+                    )
+                }
+            )
 
         with open(res_path, mode="x") as f:
             json.dump(
-                {
-                    "periodic": periodic_outliers,
-                    "aperiodic": aperiodic_outliers,
-                    "lab": lab_outliers,
-                },
+                label_encoding,
                 f,
                 indent=2,
             )
     else:
-        skipped_steps.append(PreprocessorSteps.NORMLIZATION)
+        skipped_steps.append(PreprocessorSteps.LABEL_ENCODING)
 
         with open(res_path, mode="r") as f:
-            data = json.load(f)
-
-            periodic_outliers = data["periodic"]
-            aperiodic_outliers = data["aperiodic"]
-            lab_outliers = data["lab"]
+            label_encoding = json.load(f)
 
     # Create time grid from continous variables
     res_path = out_dir / "timeGrid.h5"
@@ -405,23 +437,25 @@ def main():
             patients,
             [
                 TableInfo(
-                    periodic_vars,
-                    [periodic_normalization["normal"][var] for var in periodic_vars],
-                    vital_periodic_table,
-                    args.periodic_timegrid_fill_limit
-                ),
-                TableInfo(
-                    aperiodic_vars,
-                    [aperiodic_normalization["normal"][var] for var in aperiodic_vars],
-                    vital_aperiodic_table,
-                    args.aperiodic_timegrid_fill_limit
-                ),
-                TableInfo(
-                    lab_vars,
-                    [lab_normalization["normal"][var] for var in lab_vars],
-                    lab_table,
-                    args.lab_timegrid_fill_limit
-                ),
+                    vars,
+                    [encoding[var]["normal"] for var in vars],
+                    table,
+                    fill_limit,
+                )
+                for vars, table, encoding, fill_limit in zip(
+                    [periodic_vars, aperiodic_vars, lab_vars],
+                    [vital_periodic_table, vital_aperiodic_table, lab_table],
+                    [
+                        timeseries_encoding["vitalPeriodic"],
+                        timeseries_encoding["vitalAperiodic"],
+                        timeseries_encoding["lab"],
+                    ],
+                    [
+                        args.periodic_timegrid_fill_limit,
+                        args.aperiodic_timegrid_fill_limit,
+                        args.lab_timegrid_fill_limit,
+                    ],
+                )
             ],
             args.timegrid_frequency,
             n_cpu,
@@ -434,16 +468,16 @@ def main():
         skipped_steps.append(PreprocessorSteps.TIME_GRID)
 
     # Create data from static variables
-    res_path = out_dir / "static.hdf"
+    res_path = out_dir / "static.h5"
     if not should_skip("Create Static Data", skip, skipped_steps, [res_path]):
-        pass
+        df = static_join_tables(static_tables, static_variables)
+        save_hdf(df, res_path, dset_key)
+        del df
     else:
         skipped_steps.append(PreprocessorSteps.STATIC)
-        # Load results
-        pass
 
     # Create data labels
-    res_path = out_dir / "labels.hdf"
+    res_path = out_dir / "labels.h5"
     if not should_skip("Create Labels", skip, skipped_steps, [res_path]):
         pass
     else:
