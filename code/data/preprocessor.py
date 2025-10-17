@@ -6,6 +6,7 @@ from typing import Any
 
 import pandas as pd
 from pandas import DataFrame
+import h5py
 
 from .tables import (
     convert_eicu_csv_to_hdf,
@@ -15,9 +16,9 @@ from .tables import (
 )
 from .patients import PatientFilterOptions, filter_patients, get_all_patients_with_vital
 from .variables import filter_variables, compute_quantiles
-from .timeseries import TableInfo, resample_timeseries_tables
-from .static import static_encoding_values_bulk, static_join_tables
-from .hybrid import hybrid_encoding_values_bulk
+from .timeseries import TableInfo, resample_timeseries_tables, timeseries_dataset
+from .static import static_dataset, static_encoding_configs, static_join_tables
+from .hybrid import hybrid_create_timegrid, hybrid_dataset, hybrid_encoding_configs
 from . import _preprocessor_args as cli_args, _preprocessor_defaults as defaults
 
 
@@ -230,14 +231,14 @@ def main():
 
     # Load selection of static variables or use default
     res_path = out_dir / "static_variables.json"
-    static_variables: dict[str, list[dict[str, Any]]]
+    static_vars: dict[str, list[dict[str, Any]]]
     if not should_skip(
         "Select Static Variables",
         skip,
         skipped_steps,
         [res_path],
     ):
-        static_variables = defaults.STATIC_VARIABLES
+        static_vars = defaults.STATIC_VARIABLES
         with open(res_path, mode="x") as f:
             json.dump(
                 defaults.STATIC_VARIABLES,
@@ -249,25 +250,25 @@ def main():
         skipped_steps.append(PreprocessorSteps.SELECT_STATIC_VARIABLES)
 
         with open(res_path, mode="r") as f:
-            static_variables = json.load(f)
+            static_vars = json.load(f)
 
-    print(f"Collected Static Variables: {sum([len(tab) for tab in static_variables])}")
-    for name, items in static_variables.items():
+    print(f"Collected Static Variables: {sum([len(tab) for tab in static_vars])}")
+    for name, items in static_vars.items():
         print(f"| {name}: {len(items)}")
 
     # Load selection of label variables or use default
     res_path = out_dir / "label_variables.json"
-    label_variables: dict[str, list[dict[str, Any]]]
+    label_vars: dict[str, list[dict[str, Any]]]
     if not should_skip(
         "Select Label Variables",
         skip,
         skipped_steps,
         [res_path],
     ):
-        label_variables = defaults.LABEL_VARIABLES
+        label_vars = defaults.LABEL_VARIABLES
         with open(res_path, mode="x") as f:
             json.dump(
-                label_variables,
+                label_vars,
                 f,
                 indent=2,
             )
@@ -276,10 +277,10 @@ def main():
         skipped_steps.append(PreprocessorSteps.SELECT_LABEL_VARIABLES)
 
         with open(res_path, mode="r") as f:
-            label_variables = json.load(f)
+            label_vars = json.load(f)
 
-    print(f"Collected Label Variables: {sum([len(tab) for tab in label_variables])}")
-    for name, items in label_variables.items():
+    print(f"Collected Label Variables: {sum([len(tab) for tab in label_vars])}")
+    for name, items in label_vars.items():
         print(f"| {name}: {len(items)}")
 
     # Filter patients based on data quality
@@ -357,13 +358,13 @@ def main():
 
     static_tables = {
         table: eICUTable(table, hdf_dir, dset_key, chunksize)
-        for table in set(static_variables.keys()).union(label_variables.keys())
+        for table in set(static_vars.keys()).union(label_vars.keys())
     }
     """Contains all tables required for static data or labels"""
 
     # Compute encoding values for static variables
     res_path = out_dir / "static_encoding.json"
-    static_encoding: dict[str, list[dict[str, Any]]]
+    static_encoding: dict[str, dict[str, Any]]
     if not should_skip(
         "Compute encoding values for static variables",
         skip,
@@ -371,12 +372,12 @@ def main():
         [res_path],
     ):
         static_encoding = {}
-        for table, vars in static_variables.items():
+        for table, vars in static_vars.items():
             static_encoding.update(
                 {
                     var["name"]: config
                     for var, config in zip(
-                        vars, static_encoding_values_bulk(static_tables[table], vars)
+                        vars, static_encoding_configs(static_tables[table], vars)
                     )
                 }
             )
@@ -395,7 +396,7 @@ def main():
 
     # Compute encoding values for label variables
     res_path = out_dir / "label_encoding.json"
-    label_encoding: dict[str, list[dict[str, Any]]]
+    label_encoding: dict[str, dict[str, Any]]
     if not should_skip(
         "Compute encoding values for static variables",
         skip,
@@ -403,12 +404,12 @@ def main():
         [res_path],
     ):
         label_encoding = {}
-        for table, vars in label_variables.items():
+        for table, vars in label_vars.items():
             label_encoding.update(
                 {
                     var["name"]: config
                     for var, config in zip(
-                        vars, hybrid_encoding_values_bulk(static_tables[table], vars)
+                        vars, hybrid_encoding_configs(static_tables[table], vars)
                     )
                 }
             )
@@ -462,27 +463,73 @@ def main():
         )
 
         # Save in chunks to reduce memory usage
+        df = df.reset_index()
         save_hdf(df, res_path, dset_key, chunksize=chunksize)
         del df
     else:
         skipped_steps.append(PreprocessorSteps.TIME_GRID)
 
+    timegrid_table = eICUTimeseriesTable(
+        "timeGrid", "time", out_dir, dset_key, chunksize
+    )
+
     # Create data from static variables
     res_path = out_dir / "static.h5"
     if not should_skip("Create Static Data", skip, skipped_steps, [res_path]):
-        df = static_join_tables(static_tables, static_variables)
+        df = static_join_tables(patients, static_tables, static_vars)
+        df = df.reset_index()
         save_hdf(df, res_path, dset_key)
         del df
     else:
         skipped_steps.append(PreprocessorSteps.STATIC)
 
+    static_table = eICUTable("static", out_dir, dset_key, chunksize)
+
     # Create data labels
     res_path = out_dir / "labels.h5"
     if not should_skip("Create Labels", skip, skipped_steps, [res_path]):
-        pass
+        df = hybrid_create_timegrid(
+            patients,
+            timegrid_table,
+            static_tables,
+            label_vars,
+            label_encoding,
+            args.timegrid_frequency,
+            n_cpu,
+        )
+        df = df.reset_index()
+        save_hdf(df, res_path, dset_key)
+        del df
     else:
         skipped_steps.append(PreprocessorSteps.LABELS)
-        # Load results
-        pass
+
+    label_table = eICUTimeseriesTable("labels", "time", out_dir, dset_key, chunksize)
 
     # Combine Timegrid, Static data and Labels to dataset
+    print_step("Build final dataset")
+    timeseries = timeseries_dataset(
+        patients,
+        timegrid_table,
+        timeseries_encoding,
+        args.sampling_frequency,
+        args.duration,
+        n_cpu,
+    )
+    static = static_dataset(
+        patients,
+        static_table,
+        static_encoding,
+    )
+    labels = hybrid_dataset(
+        patients,
+        label_table,
+        label_encoding,
+        args.sampling_frequency,
+        args.duration,
+        n_cpu,
+    )
+
+    hf = h5py.File(out_dir / "data.h5", "w")
+    hf.create_dataset("timeseries", data=timeseries)
+    hf.create_dataset("static", data=static)
+    hf.create_dataset("labels", data=labels)

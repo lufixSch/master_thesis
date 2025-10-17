@@ -194,3 +194,9 @@ def default(parser: ArgumentParser):
         default="30min",
         help="Sampling frequency of the resulting dataset. Period must be larger or equal to '--timegrid-frequency'",
     )
+    parser.add_argument(
+        "--duration",
+        type=int,
+        default=3 * 24 * 60,
+        help="The last n minutes of the patient stay choose to build the resulting dataset"
+    )

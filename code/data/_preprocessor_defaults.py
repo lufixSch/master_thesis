@@ -35,6 +35,7 @@ STATIC_VARIABLES = {
 #   <table>: {
 #       name: <name>,
 #       class: <HybridFeature subclass name>,
+#       column: <column>,
 #       **<kwargs required by default_config()>
 #   }
 # }

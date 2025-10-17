@@ -1,9 +1,12 @@
 from dataclasses import dataclass
 from typing import cast
+import numpy as np
 from numpy import float64
+from numpy.typing import NDArray
 import pandas as pd
 from pandas import DataFrame, Timedelta
 import parmap
+
 from .tables import eICUTimeseriesTable
 
 
@@ -143,3 +146,70 @@ def resample_timeseries_tables(
     )
 
     return pd.concat(subsets)
+
+
+def timeseries_encode_patient(
+    patient: int,
+    timegrid: eICUTimeseriesTable,
+    encoding: dict[str, dict[str, dict[str, float]]],
+    sampling_freq: str,
+    duration_min: int,
+) -> DataFrame:
+    """Return last n minutes of the timegrid from a single patient with normalized data and rejected outliers"""
+
+    try:
+        df = timegrid.where(f"patientunitstayid={patient}").droplevel("patientunitstayid")
+        df = df.resample(sampling_freq).mean()
+
+        # Flatten dictionary with normalization and outlier information
+        # Nested structure was chosen for better readability
+        encoding_flat = {}
+        for vals in encoding.values():
+            encoding_flat.update(vals)
+
+        # Extract the last `duration_min` minutes of the stay
+        ts = df.index.get_level_values("time")
+        end = cast(Timedelta, ts.max())
+        start = end - Timedelta(minutes=duration_min)
+
+        df: DataFrame = cast(DataFrame, df[ts > start])
+
+        # Reject outliers
+        outlier_min = np.array([encoding_flat[var]["outlier_min"] for var in df.columns])
+        outlier_max = np.array([encoding_flat[var]["outlier_max"] for var in df.columns])
+        df = df.clip(upper=outlier_max, lower=outlier_min)
+
+        # Scale values
+        min = np.array([encoding_flat[var]["min"] for var in df.columns])
+        max = np.array([encoding_flat[var]["max"] for var in df.columns])
+
+        df = (df - min) / (max - min)
+
+        return df
+    except Exception as err:
+        print(f"Encoding failed on Patient {patient}")
+        print(err)
+        raise err
+
+
+def timeseries_dataset(
+    patients: list[int],
+    timegrid: eICUTimeseriesTable,
+    encoding: dict[str, dict[str, dict[str, float]]],
+    sampling_freq: str,
+    duration_min: int,
+    n_cpu: int = 1,
+) -> NDArray:
+    """Returns timeseries variables as numpy matrix ready to use for model training"""
+
+    subsets = parmap.map(
+        timeseries_encode_patient,
+        patients,
+        timegrid,
+        encoding,
+        sampling_freq,
+        duration_min,
+        pm_processes=n_cpu,
+    )
+
+    return np.array([df.to_numpy() for df in subsets])

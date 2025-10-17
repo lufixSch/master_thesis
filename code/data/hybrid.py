@@ -5,12 +5,15 @@ but can/should still be transformed into a timeseries signal
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+import numpy as np
+from numpy.typing import NDArray
 import pandas as pd
 from pandas import DataFrame, Timedelta
+import parmap
 
-from .tables import eICUTable
+from .tables import eICUTable, eICUTimeseriesTable
 from .static import CategoricalFeature
 
 
@@ -37,15 +40,17 @@ class HybridFeature(ABC):
 
     @classmethod
     @abstractmethod
-    def default_config(cls, df: DataFrame, **kwargs) -> dict[str, Any]:
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
         """Default encoding config
 
         Returns: A dictionary containing the default values for the arguments that are expected by the
         """
 
     @abstractmethod
-    def encode(self, df: DataFrame) -> DataFrame:
-        """Encodes the feature as an input to the neural Network
+    def encode(self, df: DataFrame, column: str, freq: str) -> DataFrame:
+        """Encodes the feature as an input to the neural Network and resamples the timeseries to the given frequency
 
         NOTE: `df` must contain the required columns for this feature
 
@@ -55,7 +60,12 @@ class HybridFeature(ABC):
 
     @abstractmethod
     def timegrid(
-        self, df: DataFrame, start: Timedelta, end: Timedelta, resolution: str
+        self,
+        df: DataFrame,
+        column: str,
+        start: Timedelta,
+        end: Timedelta,
+        resolution: str,
     ) -> DataFrame:
         """Build timegrid from original data
 
@@ -63,6 +73,7 @@ class HybridFeature(ABC):
 
         Args:
             df (DataFrame): Data frame containing the required columns for this feature for only ONE patient
+            column (str): Name of the column which contains the initial data
             start (Timedelta): The starting point of the timegrid
             end (Timedelta): The end point of the timegrid
             resolution (str): Timegrid resolution as string ('5min', '1h', ...)
@@ -77,35 +88,48 @@ class DischargeFeature(HybridFeature):
 
     def __init__(
         self,
-        column: str,
         categories: list[str],
         default: int,
         method: Literal["one-hot", "label"],
     ) -> None:
-        self.cat = CategoricalFeature(column, categories, default, method)
+        self.cat = CategoricalFeature(categories, default, method)
 
     @classmethod
-    def default_config(cls, df: DataFrame, **kwargs) -> dict[str, Any]:
-        return CategoricalFeature.default_config(df, **kwargs)
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
+        return CategoricalFeature.default_config(df, column, kwargs)
 
-    def encode(self, df: DataFrame) -> DataFrame:
-        return self.cat.encode(df)
+    def encode(self, df: DataFrame, column: str, freq: str) -> DataFrame:
+        df = df.resample(freq).last()
+
+        return self.cat.encode(df, column)
 
     def timegrid(
-        self, df: DataFrame, start: Timedelta, end: Timedelta, resolution: str
+        self,
+        df: DataFrame,
+        column: str,
+        start: Timedelta,
+        end: Timedelta,
+        resolution: str,
     ) -> DataFrame:
         # Create empty DataFrame with time index
         time_index = pd.timedelta_range(start=start, end=end, freq=resolution)
         timegrid = pd.DataFrame(index=time_index)
 
+        # Initialize empty column
+        timegrid[column] = pd.NA
+        timegrid[column] = timegrid[column].astype("category")
+        timegrid[column] = timegrid[column].cat.set_categories(self.cat.categories)
+
         # Set last value to the discharge value
         if not df.empty:
-            timegrid.iloc[-1] = df.iloc[0][self.cat.column]
+            timegrid.iloc[-1] = df.iloc[0][column]
 
         return timegrid
 
 
-def hybrid_encoding_values_bulk(
+def hybrid_encoding_configs(
     table: eICUTable, features: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Compute the default config for a list of static features
@@ -121,6 +145,132 @@ def hybrid_encoding_values_bulk(
     df = table.load()
 
     return [
-        HybridFeature.get_cls(feat["class"]).default_config(df, **feat)
+        {
+            "class": feat["class"],
+            "config": HybridFeature.get_cls(feat["class"]).default_config(
+                df, feat["column"], feat
+            ),
+        }
         for feat in features
     ]
+
+
+def _hybrid_create_timegrid_patient(
+    patient: int,
+    timegrid: eICUTimeseriesTable,
+    tables: dict[str, eICUTable],
+    features: dict[str, list[dict[str, Any]]],
+    configurations: dict[str, dict[str, Any]],
+    sampling_freq: str,
+) -> DataFrame:
+    """Extend all selected hybrid variables to timegrid and join in one DataFrame for one patient"""
+
+    columns: list[DataFrame] = []
+
+    ts_df = timegrid.where(f"patientunitstayid={patient}")
+    times = ts_df.index.get_level_values("time")
+    start = cast(Timedelta, times.min())
+    end = cast(Timedelta, times.max())
+
+    for table, tab_features in features.items():
+        tab_df = tables[table].where(f"patientunitstayid={patient}")
+
+        for feat in tab_features:
+            conf = configurations[feat["name"]]
+            col_name = feat["column"]
+
+            cls = HybridFeature.get_cls(feat["class"])(**conf)
+
+            col = cls.timegrid(tab_df, col_name, start, end, sampling_freq)
+            col.columns = [feat["name"]]
+
+            columns.append(col)
+
+    df = pd.concat(columns, axis=1)
+    df.index.names = ["time"]
+    df = df.reset_index()
+    df["patientunitstayid"] = [patient] * len(df)
+    df = df.set_index(["patientunitstayid", "time"])
+
+    return df
+
+
+def hybrid_create_timegrid(
+    patients: list[int],
+    timegrid: eICUTimeseriesTable,
+    tables: dict[str, eICUTable],
+    features: dict[str, list[dict[str, Any]]],
+    configurations: dict[str, dict[str, Any]],
+    sampling_freq: str,
+    n_cpu: int = 1,
+) -> DataFrame:
+    """Extend all selected hybrid variables to timegrid and join in one DataFrame"""
+
+    subsets = parmap.map(
+        _hybrid_create_timegrid_patient,
+        patients,
+        timegrid,
+        tables,
+        features,
+        configurations,
+        sampling_freq,
+        pm_processes=n_cpu,
+    )
+
+    return pd.concat(subsets)
+
+
+def hybrid_encode_patient(
+    patient: int,
+    hybrid: eICUTimeseriesTable,
+    configurations: dict[str, dict[str, Any]],
+    sampling_freq: str,
+    duration_min: int,
+):
+    """Return last n minutes of the timegrid from a single patient with encoded features"""
+
+    try:
+        df = hybrid.where(f"patientunitstayid={patient}").droplevel("patientunitstayid")
+
+        # Extract the last `duration_min` minutes of the stay
+        ts = df.index.get_level_values("time")
+        end = cast(Timedelta, ts.max())
+        start = end - Timedelta(minutes=duration_min)
+
+        df = cast(DataFrame, df[ts > start])
+
+        columns = []
+        for name, conf in configurations.items():
+            class_name = conf["class"]
+            cls = HybridFeature.get_cls(class_name)(**conf["config"])
+
+            columns.append(cls.encode(df, name, sampling_freq))
+
+        return pd.concat(columns, axis=1)
+    except Exception as err:
+        print(f"Encoding failed on Patient {patient}")
+        print(err)
+        raise err
+
+
+def hybrid_dataset(
+    patients: list[int],
+    hybrid: eICUTimeseriesTable,
+    configurations: dict[str, dict[str, Any]],
+    sampling_freq: str,
+    duration_min: int,
+    n_cpu: int = 1,
+) -> NDArray:
+    """Returns timeseries variables as numpy matrix ready to use for model training"""
+
+    subsets: list[DataFrame] = parmap.map(
+        hybrid_encode_patient,
+        patients,
+        hybrid,
+        configurations,
+        sampling_freq,
+        duration_min,
+        pm_processes=n_cpu,
+    )
+
+    return np.array([df.to_numpy() for df in subsets])

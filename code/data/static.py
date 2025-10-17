@@ -1,7 +1,9 @@
 from abc import ABC, abstractmethod
 from typing import Any, Literal, cast
 
-from numpy import float64
+import numpy as np
+from numpy import float64, int8
+from numpy.typing import NDArray
 import pandas as pd
 from pandas import DataFrame, Series
 from tables import Unknown
@@ -35,14 +37,16 @@ class StaticFeature(ABC):
 
     @classmethod
     @abstractmethod
-    def default_config(cls, df: DataFrame, **kwargs) -> dict[str, Any]:
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
         """Default encoding config
 
-        Returns: A dictionary containing the default values for the arguments that are expected by the
+        Returns: A dictionary containing the default values for the arguments that are expected by the feature
         """
 
     @abstractmethod
-    def encode(self, df: DataFrame) -> DataFrame:
+    def encode(self, df: DataFrame, column: str) -> DataFrame:
         """Encodes the feature as an input to the neural Network
 
         NOTE: `df` must contain the required columns for this feature
@@ -62,7 +66,6 @@ class NumericFeature(StaticFeature):
 
     def __init__(
         self,
-        column: str,
         min: float,
         max: float,
         normal: float,
@@ -74,7 +77,6 @@ class NumericFeature(StaticFeature):
             "`outlier_rejection` must be one of 'clip' or 'normal'"
         )
 
-        self.column = column
         self.min = min
         self.max = max
         self.normal = normal
@@ -83,14 +85,12 @@ class NumericFeature(StaticFeature):
         self.outlier_rejection = outlier_rejection
 
     @classmethod
-    def default_config(cls, df: DataFrame, **kwargs) -> dict[str, Any]:
-        column: str = kwargs["column"]
-        assert type(column) is str, "`column` must be of type `str`"
-
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
         feat = cast(Series, df[column])
 
         return {
-            "column": column,
             "min": feat.quantile(0.05),
             "max": feat.quantile(0.95),
             "normal": feat.mean(),
@@ -99,12 +99,12 @@ class NumericFeature(StaticFeature):
             "outlier_rejection": "normal",
         }
 
-    def encode(self, df: DataFrame) -> DataFrame:
-        feat = cast(Series, df[self.column]).astype(float64)
+    def encode(self, df: DataFrame, column: str) -> DataFrame:
+        feat = cast(Series, df[column]).astype(float64)
 
         # Reject outliers
         if self.outlier_rejection == "normal":
-            feat[feat > self.outlier_max or feat < self.outlier_min] = self.normal
+            feat[(feat > self.outlier_max) | (feat < self.outlier_min)] = self.normal
         else:
             feat[feat > self.outlier_max] = self.outlier_max
             feat[feat < self.outlier_min] = self.outlier_min
@@ -125,7 +125,6 @@ class NumericStringFeature(StaticFeature):
 
     def __init__(
         self,
-        column: str,
         min: float,
         max: float,
         normal: float,
@@ -135,17 +134,16 @@ class NumericStringFeature(StaticFeature):
         mappings: dict[str, str],
     ) -> None:
         self.numeric = NumericFeature(
-            column, min, max, normal, outlier_max, outlier_min, outlier_rejection
+            min, max, normal, outlier_max, outlier_min, outlier_rejection
         )
 
         self.mappings = mappings
 
     @classmethod
-    def default_config(cls, df: DataFrame, **kwargs) -> dict[str, Any]:
-        column: str = kwargs["column"]
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
         mappings: dict[str, str] = kwargs["mappings"]
-
-        assert type(column) is str, "`column` must be of type `str`"
         assert type(mappings) is dict, "`mappings` must be of type `dict[str, str]`"
 
         feat: Series = cast(Series, df[column].copy())
@@ -154,18 +152,18 @@ class NumericStringFeature(StaticFeature):
 
         feat = feat.astype(float64)
 
-        conf = NumericFeature.default_config(feat.to_frame(), **kwargs)
+        conf = NumericFeature.default_config(feat.to_frame(), column, kwargs)
         conf["mappings"] = mappings
 
         return conf
 
-    def encode(self, df: DataFrame) -> DataFrame:
-        feat: Series = cast(Series, df[self.numeric.column].copy())
+    def encode(self, df: DataFrame, column: str) -> DataFrame:
+        feat: Series = cast(Series, df[column].copy())
         for key, val in self.mappings.items():
             feat[feat == key] = val
 
         feat = feat.astype(float64)
-        return self.numeric.encode(feat.to_frame())
+        return self.numeric.encode(feat.to_frame(), column)
 
 
 class CategoricalFeature(StaticFeature):
@@ -175,7 +173,6 @@ class CategoricalFeature(StaticFeature):
 
     def __init__(
         self,
-        column: str,
         categories: list[str],
         default: int,
         method: Literal["one-hot", "label"],
@@ -184,29 +181,25 @@ class CategoricalFeature(StaticFeature):
             "Encoding method must be one of 'one-hot' or 'label'"
         )
 
-        self.column = column
         self.categories = categories
         self.default = default
         self.method = method
 
     @classmethod
-    def default_config(cls, df: DataFrame, **kwargs) -> dict[str, Any]:
-        column: str = kwargs["column"]
-        assert type(column) is str, "`column` must be of type `str`"
-
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
         feat = cast(Series, df[column]).astype("category")
-
         categories = feat.cat.categories.to_list()
 
         return {
-            "column": column,
             "categories": categories,
             "default": 0,
             "method": "one-hot",
         }
 
-    def encode(self, df: DataFrame) -> DataFrame:
-        feat: Series = cast(Series, df[self.column]).astype("category")
+    def encode(self, df: DataFrame, column: str) -> DataFrame:
+        feat: Series = cast(Series, df[column]).astype("category")
 
         # Overwrite categories with categories from config, unknown categories will be NaN
         feat = feat.cat.set_categories(self.categories)
@@ -215,14 +208,14 @@ class CategoricalFeature(StaticFeature):
         feat[feat.isna()] = self.categories[self.default]
 
         if self.method == "one-hot":
-            dummies = pd.get_dummies(feat, prefix=self.column, drop_first=False)
+            dummies = pd.get_dummies(feat, prefix=column, drop_first=False).astype(int8)
             return dummies
         else:
             labels = feat.cat.codes
             return labels.to_frame()
 
 
-def static_encoding_values_bulk(
+def static_encoding_configs(
     table: eICUTable, features: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Compute the default config for a list of static features
@@ -238,20 +231,28 @@ def static_encoding_values_bulk(
     df = table.load()
 
     return [
-        StaticFeature.get_cls(feat["class"]).default_config(df, **feat)
+        {
+            "class": feat["class"],
+            "config": StaticFeature.get_cls(feat["class"]).default_config(
+                df, feat["column"], feat
+            ),
+        }
         for feat in features
     ]
 
 
 def static_join_tables(
-    tables: dict[str, eICUTable], features: dict[str, list[dict[str, Any]]]
+    patients: list[int],
+    tables: dict[str, eICUTable],
+    features: dict[str, list[dict[str, Any]]],
 ) -> DataFrame:
     """Join all selected static variables in one DataFrame"""
 
     columns: list[DataFrame] = []
 
     for table, tab_features in features.items():
-        tab_df = tables[table].load()
+        # Use query instead of df.loc[patients, :] to avoid KeyError if patient doesn't exist in table
+        tab_df = tables[table].load().query("patientunitstayid in @patients")
 
         for feat in tab_features:
             cls = StaticFeature.get_cls(feat["class"])
@@ -262,3 +263,31 @@ def static_join_tables(
             columns.append(col)
 
     return pd.concat(columns, axis=1)
+
+
+def static_encode(
+    static: eICUTable, configurations: dict[str, dict[str, Any]]
+) -> DataFrame:
+    """Encode all selected static variables with the given config"""
+
+    df = static.load()
+
+    columns = []
+    for name, conf in configurations.items():
+        class_name = conf["class"]
+        cls = StaticFeature.get_cls(class_name)(**conf["config"])
+
+        columns.append(cls.encode(df, name))
+
+    return pd.concat(columns, axis=1)
+
+
+def static_dataset(
+    patients: list[int], static: eICUTable, configurations: dict[str, dict[str, Any]]
+) -> NDArray:
+    """Returns static variables as numpy array ready to use for model training"""
+
+    df = static_encode(static, configurations)
+    df = df.loc[patients]
+
+    return df.to_numpy()

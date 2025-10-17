@@ -443,6 +443,7 @@ class eICUTimeseriesTable(eICUTable):
             )
             df.index.names = ["patientunitstayid", "time"]
 
+            df = df.drop(self.ts_column, axis=1)  # Remove dublicate column
             df = df.sort_index()
         else:
             df = df.set_index("patientunitstayid")
