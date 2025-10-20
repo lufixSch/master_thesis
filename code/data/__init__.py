@@ -12,6 +12,7 @@ from .tables import (
     eICUTimeseriesTable,
 )
 from .ratschlab_loader import eICURatschlabDataset, eICURatschlabDatasetFlat
+from .loader import eICUDataset
 
 __all__ = [
     "load_eicu_table",
@@ -23,4 +24,5 @@ __all__ = [
     "eICUTimeseriesTable",
     "eICURatschlabDataset",
     "eICURatschlabDatasetFlat",
+    "eICUDataset",
 ]
