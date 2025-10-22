@@ -57,7 +57,9 @@ def _resample_timeseries_patient(
 @dataclass
 class TableInfo:
     vars: list[str]
-    normal_values: list[float]
+    normal_values: dict[str, float]
+    outliers: dict[str, tuple[float, float]]
+    """Min and max values for outliers"""
     table: eICUTimeseriesTable
     fill_limit: int
 
@@ -65,6 +67,7 @@ class TableInfo:
 def _resample_timeseries_tables_patient(
     patient: int,
     tables: list[TableInfo],
+    continous_vars: list[str],
     sampling_freq: str,
 ):
     """Join multiple timeseries tables and resample to a periodic signal with the given resolution for one patient"""
@@ -72,7 +75,8 @@ def _resample_timeseries_tables_patient(
     try:
         dataframes = []
         vars = []
-        normal_values = []
+        normal_values = {}
+        outliers = {}
 
         for info in tables:
             dataframes.append(
@@ -82,18 +86,29 @@ def _resample_timeseries_tables_patient(
             )
 
             vars.extend(info.vars)
-            normal_values.extend(info.normal_values)
+            normal_values.update(info.normal_values)
+            outliers.update(info.outliers)
 
-        joint_df: DataFrame = dataframes[0]
-        for df in dataframes[1:]:
-            joint_df = joint_df.join(df)
+        df: DataFrame = dataframes[0]
+        for sub_df in dataframes[1:]:
+            df = df.join(sub_df, how="outer")
     except Exception as err:
         print(f"Joining tables failed on Patient {patient}")
         print(err)
         raise err
 
     try:
-        df = joint_df
+        # Select start and end point based on continous variables
+        ts = df[continous_vars].dropna().index.get_level_values("time")
+        end = cast(Timedelta, ts.max())
+        start = cast(Timedelta, ts.min())
+
+        # Drop outlier measurements
+        for var in vars:
+            min, max = outliers[var]
+
+            df.loc[:, var] = df[var].clip(lower=min, upper=max)
+            # df.loc[(df[var] < min) | (df[var] > max), var] = pd.NA
 
         # Round index to next step of the sampling frequency to ensure consistent timesteps between patients
         df.index = df.index.ceil(freq=sampling_freq)
@@ -106,21 +121,29 @@ def _resample_timeseries_tables_patient(
         for info in tables:
             df[info.vars] = df[info.vars].ffill(limit=info.fill_limit)
 
-        # Replace NaNs before the first valid measurement with normal values
-        for i, var in enumerate(vars):
+        for var in vars:
             first_valid_idx = df[var].first_valid_index()
 
+            # Replace NaNs before the first valid measurement with normal values
             if first_valid_idx is None:
-                df[var] = normal_values[i]
+                df[var] = normal_values[var]
             else:
-                df.loc[df.index < first_valid_idx, var] = normal_values[i]
+                df.loc[df.index < first_valid_idx, var] = normal_values[var]
 
+            # Replace remaining NaNs with expanding mean
+            df.loc[df[var].isna(), var] = df_mean.loc[df[var].isna(), var]
+
+        # TODO: Cleanup
         # Replace remaining NaNs with expanding mean
-        df[df.isna()] = df_mean
+        # df[df.isna()] = df_mean
 
         df = df.reset_index()
         df["patientunitstayid"] = [patient] * len(df)
         df = df.set_index(["patientunitstayid", "time"])
+
+        # Limit timeseries based on start and end
+        ts = df.index.get_level_values("time")
+        df: DataFrame = cast(DataFrame, df[(ts >= start) & (ts <= end)])
 
         return df
     except Exception as err:
@@ -132,6 +155,7 @@ def _resample_timeseries_tables_patient(
 def resample_timeseries_tables(
     patients: list[int],
     tables: list[TableInfo],
+    continous_vars: list[str],
     sampling_freq: str,
     n_cpu: int = 1,
 ) -> DataFrame:
@@ -141,6 +165,7 @@ def resample_timeseries_tables(
         _resample_timeseries_tables_patient,
         patients,
         tables,
+        continous_vars,
         sampling_freq,
         pm_processes=n_cpu,
     )
@@ -158,7 +183,9 @@ def timeseries_encode_patient(
     """Return last n minutes of the timegrid from a single patient with normalized data and rejected outliers"""
 
     try:
-        df = timegrid.where(f"patientunitstayid={patient}").droplevel("patientunitstayid")
+        df = timegrid.where(f"patientunitstayid={patient}").droplevel(
+            "patientunitstayid"
+        )
         df = df.resample(sampling_freq).mean()
 
         # Flatten dictionary with normalization and outlier information
@@ -173,11 +200,6 @@ def timeseries_encode_patient(
         start = end - Timedelta(minutes=duration_min)
 
         df: DataFrame = cast(DataFrame, df[ts > start])
-
-        # Reject outliers
-        outlier_min = np.array([encoding_flat[var]["outlier_min"] for var in df.columns])
-        outlier_max = np.array([encoding_flat[var]["outlier_max"] for var in df.columns])
-        df = df.clip(upper=outlier_max, lower=outlier_min)
 
         # Scale values
         min = np.array([encoding_flat[var]["min"] for var in df.columns])

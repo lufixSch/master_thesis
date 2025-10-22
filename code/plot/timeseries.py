@@ -3,9 +3,12 @@ from matplotlib.axes import Axes
 import matplotlib.pyplot as plt
 import numpy as np
 
+linestyles = ["-", "--", "-.", ":"]
+
 
 def timeseries_multiple(
     *sequences: np.ndarray,
+    x: list[np.ndarray] | np.ndarray | None = None,
     labels: list[str] | None = None,
     features: list[str] | None = None,
 ):
@@ -26,7 +29,23 @@ def timeseries_multiple(
 
     for i, axis in enumerate(axes):
         for j, s in enumerate(sequences):
-            axis.plot(s[:, i], label=labels[j] if labels else f"Sequence {j + 1}")
+            line_seq = linestyles[j % len(linestyles)]
+
+            if x:
+                x_seq = x[j] if isinstance(x, list) else x
+
+                axis.plot(
+                    x_seq,
+                    s[:, i],
+                    label=labels[j] if labels else f"Sequence {j + 1}",
+                    linestyle=line_seq,
+                )
+            else:
+                axis.plot(
+                    s[:, i],
+                    label=labels[j] if labels else f"Sequence {j + 1}",
+                    linestyle=line_seq,
+                )
 
         axis.set_title(features[i] if features else f"Feature {i + 1}")
         axis.set_xlabel("Time Step")

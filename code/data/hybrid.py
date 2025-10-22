@@ -179,7 +179,7 @@ def _hybrid_create_timegrid_patient(
             conf = configurations[feat["name"]]
             col_name = feat["column"]
 
-            cls = HybridFeature.get_cls(feat["class"])(**conf)
+            cls = HybridFeature.get_cls(feat["class"])(**conf["config"])
 
             col = cls.timegrid(tab_df, col_name, start, end, sampling_freq)
             col.columns = [feat["name"]]

@@ -324,17 +324,17 @@ def main():
     ):
         quantiles = compute_quantiles(
             patients,
-            [0.01, 0.05, 0.5, 0.95, 0.99],
+            [0.05, 0.5, 0.95],
             [periodic_vars, aperiodic_vars, lab_vars],
             [vital_periodic_table, vital_aperiodic_table, lab_table],
         )
         timeseries_encoding = {
             name: {
                 var: {
-                    "min": q[1],
-                    "max": q[-2],
-                    "normal": q[2],
-                    "outlier_min": q[1],
+                    "min": q[0],
+                    "max": q[-1],
+                    "normal": q[1],
+                    "outlier_min": q[0],
                     "outlier_max": q[-1],
                 }
                 for var, q in table_quantiles.items()
@@ -439,7 +439,14 @@ def main():
             [
                 TableInfo(
                     vars,
-                    [encoding[var]["normal"] for var in vars],
+                    {var: encoding[var]["normal"] for var in vars},
+                    {
+                        var: (
+                            encoding[var]["outlier_min"],
+                            encoding[var]["outlier_max"],
+                        )
+                        for var in vars
+                    },
                     table,
                     fill_limit,
                 )
@@ -458,6 +465,7 @@ def main():
                     ],
                 )
             ],
+            args.continous_vars,
             args.timegrid_frequency,
             n_cpu,
         )
