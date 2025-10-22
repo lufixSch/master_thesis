@@ -17,7 +17,7 @@ def default(parser: ArgumentParser):
     parser.add_argument(
         "--data",
         type=str,
-        default=DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5",
+        default=DATA_DIR / "eicu" / "processed" / "data.h5",
         help="Path to the preprocessed eICU data",
     )
     parser.add_argument(

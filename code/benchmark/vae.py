@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 from torch.utils.data import random_split
 
 from ..training import torch_deterministic, VaeTrainingConfig
-from ..data import eICURatschlabDataset
+from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import ProbVAE
 from ..plot import (
@@ -50,20 +50,20 @@ def display_vae(
         idx = np.random.randint(0, val_input.shape[0])
 
         reconstruction_sequence(
-            val_input.cpu().numpy()[idx], x_hat.cpu().numpy()[idx], feature_mean
+            val_input.cpu().numpy()[idx], x_hat.cpu().numpy()[idx], train_mean
         )
         savefig(save_dir / f"reconstructions_{i}.pdf")
         plt.clf()
 
     ## Latent Space
-    full_score_1 = val_labels.flatten(0, 1).cpu().numpy()[:, 0]
+    mortality_rate = val_labels.flatten(0, 1).cpu().numpy()[:, 0]
     z_flat = z.flatten(0, 1).cpu()
 
-    latent_space_pca(z_flat.numpy(), full_score_1)
+    latent_space_pca(z_flat.numpy(), mortality_rate)
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()
 
-    latent_space_tsne(z_flat.numpy(), full_score_1)
+    latent_space_tsne(z_flat.numpy(), mortality_rate)
     savefig(save_dir / "latent_space_tsne.pdf")
     plt.clf()
 
@@ -100,7 +100,7 @@ def main():
     parser.add_argument(
         "--data",
         type=Path,
-        default=DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5",
+        default=DATA_DIR / "eicu" / "processed" / "data.h5",
         help="Path to the test data.",
     )
     parser.add_argument(
@@ -127,7 +127,7 @@ def main():
 
     print("Loading Data...")
     # Workaround to get the same train/val data as in training
-    data = eICURatschlabDataset(Path(args.data))
+    data = eICUDataset(Path(args.data))
     train_subset, val_subset = random_split(
         data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
@@ -135,10 +135,10 @@ def main():
     train_subset = train_subset.indices
     val_subset = val_subset.indices
 
-    train_input = data._data[train_subset].to(args.device)
+    train_input = data._timeseries[train_subset].to(args.device)
     train_labels = data._labels[train_subset].to(args.device)
 
-    val_input = data._data[val_subset].to(args.device)
+    val_input = data._timeseries[val_subset].to(args.device)
     val_labels = data._labels[val_subset].to(args.device)
 
     print("Loading Model...")

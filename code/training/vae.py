@@ -13,7 +13,7 @@ from tqdm import tqdm
 import optuna
 from optuna import Trial
 
-from ..data import eICURatschlabDataset
+from ..data import eICUDataset
 from .util import (
     TrainingConfig,
     grad_norm,
@@ -127,7 +127,7 @@ def train_vae(
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
 
-        for i, (batch, _) in enumerate(pbar):
+        for i, (batch, _, _) in enumerate(pbar):
             x = batch.to(device)
 
             x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
@@ -202,7 +202,7 @@ def train_vae(
         loss_sums = [0.0 for _ in loss_titles]
 
         with torch.no_grad():
-            for i, (batch, _) in enumerate(val_loader):
+            for i, (batch, _, _) in enumerate(val_loader):
                 x = batch.to(device)
                 x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
 
@@ -339,7 +339,7 @@ def main():
     ## Load and preprocess data
     print("Loading Data...")
 
-    data = eICURatschlabDataset(args.data)
+    data = eICUDataset(args.data)
     train_subset, val_subset = random_split(
         data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
@@ -387,7 +387,7 @@ def tune():
     ## Load and preprocess data
     print("Loading Data...")
 
-    data = eICURatschlabDataset(args.data)
+    data = eICUDataset(args.data)
     train_subset, val_subset = random_split(
         data, lengths=[args.train_split, 1 - args.train_split]
     )

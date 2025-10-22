@@ -14,7 +14,7 @@ class eICUDataset(Dataset):
 
     def __init__(
         self,
-        path: Path = DATA_DIR / "eicu" / "ratschlab" / "eICU_data.h5",
+        path: Path = DATA_DIR / "eicu" / "preprocessed" / "data.h5",
         n_patients: int | None = None,
         n_samples: int | None = None,
         clamp: bool = False,
@@ -32,6 +32,8 @@ class eICUDataset(Dataset):
         if clamp:
             self._timeseries = self._timeseries.clamp(min=0, max=1)
             self._labels = self._labels.clamp(min=0, max=1)
+
+        dataset.close()
 
     def __len__(self) -> int:
         return self._timeseries.shape[0]
