@@ -65,7 +65,7 @@ diff -ur ../dpsom/eicu_preproc/compute_patient_batches.py code/data/ratschlab_pr
      pid_list = mlhc_io.read_list_from_file(configs["included_pid_path"])
 diff -ur ../dpsom/eicu_preproc/compute_quantiles.py code/data/ratschlab_preproc/compute_quantiles.py
 --- ../dpsom/eicu_preproc/compute_quantiles.py	2025-08-28 12:08:16.218155477 +0200
-+++ code/data/ratschlab_preproc/compute_quantiles.py	2025-09-09 18:39:16.237106197 +0200
++++ code/data/ratschlab_preproc/compute_quantiles.py	2025-10-22 14:03:49.382591479 +0200
 @@ -6,17 +6,18 @@
  import pandas as pd
  import numpy as np
@@ -87,7 +87,13 @@ diff -ur ../dpsom/eicu_preproc/compute_quantiles.py code/data/ratschlab_preproc/
      df_lab=df_lab[df_lab.patientunitstayid.isin(all_pids)]
      print("Loaded lab table with {} rows".format(df_lab.shape[0]))
      all_lab_vars=df_lab.labname.unique()
-@@ -32,14 +33,15 @@
+@@ -27,28 +28,30 @@
+         var_quantiles["lab_"+lab_var]=[]
+ 
+         for quantile in np.arange(0.01,1.00,0.01):
+-            quant_val = df_var.labresult.quantile(quantile)
++            quant_val = float(df_var.labresult.quantile(quantile))
+             var_quantiles["lab_"+lab_var].append(quant_val)
  
          print("List length: {}".format(len(var_quantiles["lab_"+lab_var])))
          
@@ -107,7 +113,10 @@ diff -ur ../dpsom/eicu_preproc/compute_quantiles.py code/data/ratschlab_preproc/
          df_col=df_vital_per[per_var]
          var_quantiles["periodic_"+per_var]=[]
  
-@@ -49,6 +51,7 @@
+         for quantile in np.arange(0.01,1.00,0.01):
+-            quant_val=df_col.quantile(quantile)
++            quant_val=float(df_col.quantile(quantile))
+             var_quantiles["periodic_"+per_var].append(quant_val)
                  
          print("List length: {}".format(len(var_quantiles["periodic_"+per_var])))
  
@@ -115,7 +124,13 @@ diff -ur ../dpsom/eicu_preproc/compute_quantiles.py code/data/ratschlab_preproc/
      gc.collect()
      print("Vital aperiodic table...")
      df_vital_aper=pd.read_hdf(configs["vital_aper_path"],mode='r')
-@@ -66,6 +69,7 @@
+@@ -61,11 +64,12 @@
+         var_quantiles["aperiodic_"+aper_var]=[]
+         
+         for quantile in np.arange(0.01,1.00,0.01):
+-            quant_val=df_col.quantile(quantile)
++            quant_val=float(df_col.quantile(quantile))
+             var_quantiles["aperiodic_"+aper_var].append(quant_val)
                          
          print("List length: {}".format(len(var_quantiles["aperiodic_"+aper_var])))
  
@@ -263,7 +278,7 @@ diff -ur ../dpsom/eicu_preproc/save_all_pids.py code/data/ratschlab_preproc/save
  if __name__ == "__main__":
 diff -ur ../dpsom/eicu_preproc/save_model_inputs.py code/data/ratschlab_preproc/save_model_inputs.py
 --- ../dpsom/eicu_preproc/save_model_inputs.py	2025-08-28 12:08:16.218844935 +0200
-+++ code/data/ratschlab_preproc/save_model_inputs.py	2025-09-01 15:49:46.288895958 +0200
++++ code/data/ratschlab_preproc/save_model_inputs.py	2025-09-11 14:21:13.933804978 +0200
 @@ -63,27 +63,28 @@
  
      return time_series_all, time_series_endpoint_all

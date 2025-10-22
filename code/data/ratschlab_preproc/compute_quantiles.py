@@ -28,7 +28,7 @@ def save_variable_quantiles(configs):
         var_quantiles["lab_"+lab_var]=[]
 
         for quantile in np.arange(0.01,1.00,0.01):
-            quant_val = df_var.labresult.quantile(quantile)
+            quant_val = float(df_var.labresult.quantile(quantile))
             var_quantiles["lab_"+lab_var].append(quant_val)
 
         print("List length: {}".format(len(var_quantiles["lab_"+lab_var])))
@@ -46,7 +46,7 @@ def save_variable_quantiles(configs):
         var_quantiles["periodic_"+per_var]=[]
 
         for quantile in np.arange(0.01,1.00,0.01):
-            quant_val=df_col.quantile(quantile)
+            quant_val=float(df_col.quantile(quantile))
             var_quantiles["periodic_"+per_var].append(quant_val)
                 
         print("List length: {}".format(len(var_quantiles["periodic_"+per_var])))
@@ -64,7 +64,7 @@ def save_variable_quantiles(configs):
         var_quantiles["aperiodic_"+aper_var]=[]
         
         for quantile in np.arange(0.01,1.00,0.01):
-            quant_val=df_col.quantile(quantile)
+            quant_val=float(df_col.quantile(quantile))
             var_quantiles["aperiodic_"+aper_var].append(quant_val)
                         
         print("List length: {}".format(len(var_quantiles["aperiodic_"+aper_var])))
