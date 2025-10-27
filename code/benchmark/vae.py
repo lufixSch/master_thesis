@@ -56,8 +56,8 @@ def display_vae(
         plt.clf()
 
     ## Latent Space
-    mortality_rate = val_labels.flatten(0, 1).cpu().numpy()[:, 0]
-    z_flat = z.flatten(0, 1).cpu()
+    mortality_rate = val_labels[:, -24:, :4].flatten(0, 1).cpu().numpy().sum(axis=1)
+    z_flat = z[:, -24:, :].flatten(0, 1).cpu()
 
     latent_space_pca(z_flat.numpy(), mortality_rate)
     savefig(save_dir / "latent_space_pca.pdf")

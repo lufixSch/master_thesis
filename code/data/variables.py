@@ -26,17 +26,6 @@ VITAL_PERIODIC_VARIABLES = [
     "icp",
 ]
 
-# TODO: Link/Reference Source
-VITAL_PERIODIC_RANGES = {
-    "sao2": (40, 100),
-    "heartrate": (30, 400),
-    "respiration": (0, 60),
-    "cvp": (0, 20),
-    "systemicsystolic": (40, 300),
-    "systemicdiastolic": (20, 150),
-    "systemicmean": (30, 200),
-}
-
 VITAL_APERIODIC_VARIABLES = [
     "noninvasivesystolic",
     "noninvasivediastolic",

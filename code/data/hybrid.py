@@ -91,19 +91,31 @@ class DischargeFeature(HybridFeature):
         categories: list[str],
         default: int,
         method: Literal["one-hot", "label"],
+        back_fill: list[int],
     ) -> None:
         self.cat = CategoricalFeature(categories, default, method)
+        self.back_fill = back_fill
 
     @classmethod
     def default_config(
         cls, df: DataFrame, column: str, kwargs: dict = {}
     ) -> dict[str, Any]:
-        return CategoricalFeature.default_config(df, column, kwargs)
+        conf = CategoricalFeature.default_config(df, column, kwargs)
+        conf["back_fill"] = [6, 12, 24]
+
+        return conf
 
     def encode(self, df: DataFrame, column: str, freq: str) -> DataFrame:
         df = df.resample(freq).last()
 
-        return self.cat.encode(df, column)
+        subsets = [self.cat.encode(df, column)]
+        for steps in self.back_fill:
+            col = f"{column}_{steps}"
+            df[col] = df[column].bfill(limit=steps)
+
+            subsets.append(self.cat.encode(df, col))
+
+        return pd.concat(subsets, axis=1)
 
     def timegrid(
         self,
