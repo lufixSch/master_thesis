@@ -1,0 +1,271 @@
+import math
+from argparse import ArgumentParser
+from dataclasses import dataclass
+from pathlib import Path
+
+from optuna import Trial
+import optuna
+import torch
+from torch.utils.data import DataLoader, random_split
+from torch.utils.tensorboard import SummaryWriter
+from tqdm import tqdm
+
+from ..data import eICUDataset
+from ..models import SOM, ProbVAE
+from ..const import LOG_DIR
+from .util import TrainingConfig, grad_norm
+from . import _som_args as cli_args
+
+
+@dataclass
+class SomTrainingConfig(TrainingConfig):
+    dim: tuple[int, int]
+    learning_rate: float
+    decay_factor: float
+    decay_steps: int
+    sample_z: bool
+
+    max_gradient: float | None = None
+
+
+def train_som(
+    conf: SomTrainingConfig,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    writer: SummaryWriter,
+    model_dir: Path,
+    vae: ProbVAE,
+    som: SOM | None = None,
+    device: str = "cpu",
+    debug: bool = False,
+    tuner: Trial | None = None,
+    stage_name: tuple[str, str] = ("Train", "Val"),
+) -> tuple[tuple[int, float], tuple[int, float]]:
+    vae = vae.to(device)
+
+    # Initialize SOM
+    if som is None:
+        som = SOM(
+            dim=conf.dim,
+            feature_dim=vae.latent_dim,
+            device=device,
+        ).to(device)
+
+    optimizer = torch.optim.Adam(som.parameters(), lr=conf.learning_rate)
+    scheduler = torch.optim.lr_scheduler.StepLR(
+        optimizer,
+        step_size=conf.decay_steps,
+        gamma=conf.decay_factor,
+    )
+
+    best_train_loss: tuple[int, float] = (0, math.inf)
+    best_val_loss: tuple[int, float] = (0, math.inf)
+
+    loss_titles = ["Total Loss", "Commitment Loss", "SOM Loss"]
+    for epoch in range(1, conf.epochs + 1):
+        ## Training phase
+        som.train()
+        loss_sums = [0.0 for _ in loss_titles]
+        grad_norm_sum = 0.0
+
+        pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
+
+        for batch, _, _ in pbar:
+            x = batch.to(device)
+
+            # Get latent representation from VAE
+            with torch.no_grad():
+                z_mean, z_logvar = vae.encode(x)
+
+                if conf.sample_z:
+                    z = vae.sample(z_mean, z_logvar)
+                else:
+                    z = z_mean
+
+            # Calculate loss
+            losses = som.loss(z)
+            loss = losses[0]  # Total Loss
+
+            optimizer.zero_grad()
+            loss.backward()
+
+            if conf.max_gradient:
+                torch.nn.utils.clip_grad_norm_(
+                    som.parameters(), max_norm=conf.max_gradient
+                )
+
+            if debug:
+                print(f"Gradient: {grad_norm(som)}")
+
+            optimizer.step()
+
+            loss_sums = [
+                sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
+            ]
+            grad_norm_sum += grad_norm(som)
+
+        scheduler.step()
+
+        batch_cnt = len(train_loader)
+        for name, loss_sum in zip(loss_titles, loss_sums):
+            writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
+
+        writer.add_scalar(
+            f"{stage_name[0]} (Values)/Grad", grad_norm_sum / batch_cnt, epoch
+        )
+
+        avg_train_loss = loss_sums[0] / batch_cnt
+
+        if avg_train_loss <= best_train_loss[1]:
+            best_train_loss = (epoch, avg_train_loss)
+
+        print(f"Train Loss: {avg_train_loss:.4f}")
+
+        ## Validation phase
+        som.eval()
+        loss_sums = [0.0 for _ in loss_titles]
+
+        with torch.no_grad():
+            for batch, _, _ in val_loader:
+                x = batch.to(device)
+
+                # Get latent representation from VAE
+                z_mean, z_logvar = vae.encode(x)
+
+                if conf.sample_z:
+                    z = vae.sample(z_mean, z_logvar)
+                else:
+                    z = z_mean
+
+                # Calculate loss
+                losses = som.loss(z)
+                loss = losses[0]  # Total Loss
+
+                loss_sums = [
+                    sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
+                ]
+
+        batch_cnt = len(val_loader)
+        for name, loss_sum in zip(loss_titles, loss_sums):
+            writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
+
+        avg_val_loss = loss_sums[0] / batch_cnt
+
+        if avg_val_loss <= best_val_loss[1]:
+            best_val_loss = (epoch, avg_val_loss)
+
+            som.save(
+                model_dir / "final.pth",
+                training_state={
+                    "epoch": epoch,
+                    "lr": scheduler.get_last_lr()[0],
+                },
+            )
+
+        print(f"Val Loss: {avg_val_loss:.4f}")
+
+        # Save model checkpoint
+        if epoch % 10 == 0:
+            som.save(
+                model_dir / f"epoch_{epoch}.pth",
+                training_state={
+                    "epoch": epoch,
+                    "lr": scheduler.get_last_lr()[0],
+                },
+            )
+
+        if tuner:
+            tuner.report(avg_val_loss, epoch)
+
+            if tuner.should_prune():
+                raise optuna.exceptions.TrialPruned()
+
+    som.save(model_dir / "final.pth")
+
+    print(f"Best Train Loss: {best_train_loss[1]:.4f} (Epoch: {best_train_loss[0]})")
+    print(f"Best Val Loss: {best_val_loss[1]:.4f} (Epoch: {best_val_loss[0]})")
+
+    return best_train_loss, best_val_loss
+
+
+def main():
+    parser = ArgumentParser(description="Train SOM on eICU data using VAE latent space")
+
+    cli_args.default(parser)
+    cli_args.hyperparameters(parser)
+
+    args = parser.parse_args()
+
+    model_dir: Path = Path(args.model_dir) / args.name
+    log_dir: Path = LOG_DIR / "som" / args.name
+
+    # Create directories if they don't exist
+    log_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.train_split > 1 or args.train_split < 0:
+        raise ValueError("--train-split needs to be between 0 and 1")
+
+    if args.from_config:
+        conf = SomTrainingConfig.load(args.from_config)
+    else:
+        conf = SomTrainingConfig(
+            dim=(args.dim_h, args.dim_w),
+            learning_rate=args.learning_rate,
+            decay_factor=args.decay_factor,
+            decay_steps=args.decay_steps,
+            batch_size=args.batch_size,
+            epochs=args.epochs,
+            train_split=args.train_split,
+            random_seed=args.seed,
+            sample_z=args.sample_z,
+            max_gradient=args.max_gradient,
+        )
+
+    conf.save(model_dir / "training_config.json", overwrite=True)
+
+    print("Training Configuration:")
+    print("-" * 30)
+    print(conf.display())
+    print("-" * 30 + "\n")
+
+    ## Torch Config
+    torch.manual_seed(conf.random_seed)
+    torch.cuda.manual_seed_all(conf.random_seed)
+
+    ## Load and preprocess data
+    print("Loading Data...")
+
+    data = eICUDataset(args.data)
+    train_subset, val_subset = random_split(
+        data, lengths=[conf.train_split, 1 - conf.train_split]
+    )
+
+    train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
+    val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
+
+    # Initialize TensorBoard writer
+    writer = SummaryWriter(log_dir)
+
+    # Load VAE and freeze weights
+    vae, _ = ProbVAE.load(args.vae, args.device)
+    for param in vae.parameters():
+        param.requires_grad = False
+
+    vae.save(model_dir / "vae.pth")
+
+    print(f"Starting Training on device: {args.device}")
+    train_som(
+        conf,
+        train_loader,
+        val_loader,
+        writer,
+        model_dir,
+        vae,
+        device=args.device,
+        debug=args.debug,
+    )
+
+
+if __name__ == "__main__":
+    main()
