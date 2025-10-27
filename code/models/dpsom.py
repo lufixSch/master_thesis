@@ -47,10 +47,39 @@ class DPSOM(Model):
         self.encode = self.vae.encode
         self.decode = self.vae.decode
 
-        self.psom = PSOM(som_dim, vae.latent_dim, alpha, beta, gamma)
+        self.psom = PSOM(som_dim, vae.latent_dim, alpha, beta, gamma, device)
         self.soft_assignment = self.psom.soft_assignment
         self.target_distribution = self.psom.target_distribution
         self.sample = self.vae.sample
+
+    @property
+    def kl_weight(self):
+        return self.vae.kl_weight
+
+    @kl_weight.setter
+    def kl_weight(self, val: float):
+        self.vae.kl_weight = val
+
+    def forward(
+        self, x: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Forward pass through the VAE (For training)
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+                - Reconstructed input mean tensor.
+                - Reconstructed input standard deviation tensor.
+                - Latent mean tensor.
+                - Latent log variance tensor.
+                - Sampled latent space tensor.
+        """
+
+        z_mean, z_log_var = self.encode(x)
+        z = self.sample(z_mean, z_log_var)
+
+        x_hat_mean, x_hat_std = self.decode(z)
+
+        return x_hat_mean, x_hat_std, z_mean, z_log_var, z
 
     def loss(
         self,
@@ -59,6 +88,7 @@ class DPSOM(Model):
         x_hat_std: torch.Tensor,
         z_mean: torch.Tensor,
         z_log_var: torch.Tensor,
+        z: torch.Tensor,
         p: torch.Tensor,
     ):
         """Calculate the total loss for the DPSOM model.
@@ -69,6 +99,7 @@ class DPSOM(Model):
             x_hat_std (torch.Tensor): Reconstructed input standard deviation tensor.
             z_mean (torch.Tensor): Latent mean tensor.
             z_log_var (torch.Tensor): Latent log variance tensor.
+            z (torch.Tensor): Sampled latent variable.
             p (torch.Tensor): Target distribution
 
         Returns:
@@ -86,7 +117,7 @@ class DPSOM(Model):
         )
 
         # Compute PSOM Loss
-        psom_loss, commit_loss, soft_som_loss = self.psom.loss(x, p)
+        psom_loss, commit_loss, soft_som_loss = self.psom.loss(z, p)
 
         return (
             self.theta * vae_loss + psom_loss,
@@ -100,7 +131,7 @@ class DPSOM(Model):
     def hyperparameters(self):
         return {
             "vae": self.vae.hyperparameters,
-            "som_dim": self.psom.feature_dim,
+            "som_dim": self.psom.som.dim,
             "alpha": self.psom.alpha,
             "beta": self.psom.beta,
             "gamma": self.psom.gamma,

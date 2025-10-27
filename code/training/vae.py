@@ -83,27 +83,30 @@ def train_vae(
     val_loader: DataLoader,
     writer: SummaryWriter,
     model_dir: Path,
+    model: ProbVAE | None = None,
     device: str = "cpu",
     debug: bool = False,
     tuner: Trial | None = None,
+    stage_name: tuple[str, str] = ("Train", "Val"),
 ) -> tuple[tuple[int, float], tuple[int, float]]:
     data_shape = train_loader.dataset[0][0].shape
 
-    encoder_decoder = EncoderDecoder.build(
-        conf.encoder_decoder_type,
-        input_length=data_shape[0],
-        input_channels=data_shape[1],
-        latent_dim=conf.latent_dim,
-        dropout=conf.dropout,
-        norm=conf.norm,
-        **conf.type_specific,
-    )
+    if model is None:
+        encoder_decoder = EncoderDecoder.build(
+            conf.encoder_decoder_type,
+            input_length=data_shape[0],
+            input_channels=data_shape[1],
+            latent_dim=conf.latent_dim,
+            dropout=conf.dropout,
+            norm=conf.norm,
+            **conf.type_specific,
+        )
 
-    model = ProbVAE(
-        encoder_decoder,
-        kl_weight=conf.kl_weight,
-        device=device,
-    ).to(device)
+        model = ProbVAE(
+            encoder_decoder,
+            kl_weight=conf.kl_weight,
+            device=device,
+        ).to(device)
 
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
@@ -133,12 +136,12 @@ def train_vae(
             x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
 
             writer.add_scalar(
-                "Values/X Std",
+                f"{stage_name[0]} (Values)/X Std",
                 torch.exp(0.5 * x_hat_log_var).mean(),
                 ((epoch - 1) * len(train_loader)) + i,
             )
             writer.add_scalar(
-                "Values/Z Std",
+                f"{stage_name[0]} (Values)/Z Std",
                 torch.exp(0.5 * z_log_var).mean(),
                 (epoch - 1) * len(train_loader) + i,
             )
@@ -185,10 +188,12 @@ def train_vae(
 
         batch_cnt = len(train_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
-            writer.add_scalar(f"Train/{name}", loss_sum / batch_cnt, epoch)
+            writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
 
-        writer.add_scalar("Train/KL Weight", model.kl_weight, epoch)
-        writer.add_scalar("Train/Grad", grad_norm_sum / batch_cnt, epoch)
+        writer.add_scalar(f"{stage_name[0]} (Values)/KL Weight", model.kl_weight, epoch)
+        writer.add_scalar(
+            f"{stage_name[0]} (Values)/Grad", grad_norm_sum / batch_cnt, epoch
+        )
 
         avg_train_loss = loss_sums[0] / batch_cnt
 
@@ -224,12 +229,21 @@ def train_vae(
 
         batch_cnt = len(train_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
-            writer.add_scalar(f"Val/{name}", loss_sum / batch_cnt, epoch)
+            writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
 
         avg_val_loss = loss_sums[0] / batch_cnt
 
         if avg_val_loss <= best_val_loss[1]:
             best_val_loss = (epoch, avg_val_loss)
+
+            model.save(
+                model_dir / "best.pth",
+                training_state={
+                    "epoch": epoch,
+                    "kl_weight": model.kl_weight,
+                    "lr": scheduler.get_last_lr()[0],
+                },
+            )
 
         print(f"Val Loss: {avg_val_loss:.4f}")
 

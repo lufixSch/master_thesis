@@ -12,6 +12,8 @@ from .vae import (
     HybridRnnEncoderDecoder,
     EncoderDecoder,
 )
+from .som import SOM, PSOM
+from .dpsom import DPSOM
 
 __all__ = [
     "RatschlabDPSOM",
@@ -22,4 +24,7 @@ __all__ = [
     "RnnEncoderDecoder",
     "HybridRnnEncoderDecoder",
     "EncoderDecoder",
+    "SOM",
+    "PSOM",
+    "DPSOM",
 ]
