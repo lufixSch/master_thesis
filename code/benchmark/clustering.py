@@ -1,5 +1,25 @@
 import numpy as np
-from typing import Tuple
+from itertools import product
+
+
+def som_morans_i_weights(som: np.ndarray) -> np.ndarray:
+    """Calculate spatial weights for SOM cluster using Manhattan distance between nodes"""
+    height, width = som.shape[:2]
+    weights = np.zeros((height * width, height * width))
+
+    # Calculate Manhattan distances between all node pairs
+    for i, j in product(range(height), range(width)):
+        idx = i * width + j
+        base = som[i, j]
+
+        for node_i, node_j in product(range(height), range(width)):
+            node_idx = node_i * width + node_j
+            node = som[node_i, node_j]
+
+            distance = np.abs(base - node).sum()  # Manhattan distance
+            weights[idx, node_idx] = np.exp(-distance)
+
+    return weights
 
 
 def morans_i(labels: np.ndarray, weights: np.ndarray) -> float:
@@ -13,12 +33,12 @@ def morans_i(labels: np.ndarray, weights: np.ndarray) -> float:
 
     Returns:
         float: Moran's I index (range: -1 to 1)
-            - Values close to 1 indicate strong positive spatial autocorrelation
-            - Values close to -1 indicate strong negative spatial autocorrelation
-            - Values around 0 indicate no spatial autocorrelation
+            - Values close to 1 indicate strong positive spatial correlation
+            - Values close to -1 indicate strong negative spatial correlation
+            - Values around 0 indicate no spatial correlation
     """
     n = labels.shape[0]
-    w = np.sum(weights, axis=1)
+    w = np.sum(weights)
 
     # Calculate the mean of the labels
     mean = np.mean(labels)
@@ -40,4 +60,5 @@ def morans_i(labels: np.ndarray, weights: np.ndarray) -> float:
         return 0.0
 
     morans_i = n / w * numerator / denominator
-    return morans_i
+
+    return float(morans_i)

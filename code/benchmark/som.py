@@ -17,9 +17,46 @@ from ..plot import (
     savefig,
 )
 from .util import savemetrics
+from .clustering import morans_i, som_morans_i_weights
 
 BATCH_SIZE = 100
 """Batch size for centroid calculation to reduce memory footprint"""
+
+
+def som_labels(
+    centroids: np.ndarray,
+    labels: np.ndarray,
+    dim: tuple[int, int],
+    mean: bool = True,
+):
+    """Calculates SOM cluster labels"""
+
+    # Create a grid with the given dimensions
+    grid = np.zeros(dim)
+    cnt = np.zeros(dim)
+
+    for i, (x, y) in enumerate(centroids):
+        grid[x, y] += labels[i]
+        cnt[x, y] += 1
+
+    if mean:
+        grid = np.divide(grid, cnt)
+
+    return grid
+
+
+def som_morans_i(
+    centroids: np.ndarray,
+    labels: np.ndarray,
+    som: np.ndarray,
+    dim: tuple[int, int],
+):
+    """Calculate morans I for a SOM"""
+
+    node_labels = som_labels(centroids, labels, dim)
+    weights = som_morans_i_weights(som)
+
+    return morans_i(node_labels.flatten(), weights)
 
 
 def display_som(
@@ -51,14 +88,28 @@ def display_som(
     savefig(save_dir / "som_usage.pdf")
     plt.clf()
 
+    som_embeddings = som.embeddings.cpu().numpy()
+
     mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 0]
-    print(f"Average mortality_rate: {mortality_rate.mean()}")
+    morans_i_mortality = som_morans_i(
+        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
+    )
+    print(
+        f"Average mortality_rate: {mortality_rate.mean()}, Morans I: {morans_i_mortality}"
+    )
+
     labeled_som(train_centroids, mortality_rate, dim=som.dim, title="Mortality")
     savefig(save_dir / "mortality_rate.pdf")
     plt.clf()
 
     mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 1]
-    print(f"Average mortality_rate_6: {mortality_rate.mean()}")
+    morans_i_mortality_6 = som_morans_i(
+        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
+    )
+    print(
+        f"Average mortality_rate_6: {mortality_rate.mean()}, Morans I: {morans_i_mortality_6}"
+    )
+
     labeled_som(
         train_centroids,
         mortality_rate,
@@ -69,7 +120,12 @@ def display_som(
     plt.clf()
 
     mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 2]
-    print(f"Average mortality_rate_12: {mortality_rate.mean()}")
+    morans_i_mortality_12 = som_morans_i(
+        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
+    )
+    print(
+        f"Average mortality_rate_12: {mortality_rate.mean()}, Morans I: {morans_i_mortality_12}"
+    )
     labeled_som(
         train_centroids,
         mortality_rate,
@@ -80,7 +136,12 @@ def display_som(
     plt.clf()
 
     mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 3]
-    print(f"Average mortality_rate_24: {mortality_rate.mean()}")
+    morans_i_mortality_24 = som_morans_i(
+        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
+    )
+    print(
+        f"Average mortality_rate_24: {mortality_rate.mean()}, Morans I: {morans_i_mortality_24}"
+    )
     labeled_som(
         train_centroids,
         mortality_rate,
@@ -89,6 +150,18 @@ def display_som(
     )
     savefig(save_dir / "mortality_rate_24.pdf")
     plt.clf()
+
+    savemetrics(
+        save_dir / "metrics.json",
+        {
+            "morans_i": {
+                "mortality": morans_i_mortality,
+                "mortality_6": morans_i_mortality_6,
+                "mortality_12": morans_i_mortality_12,
+                "mortality_24": morans_i_mortality_24,
+            }
+        },
+    )
 
 
 def main():

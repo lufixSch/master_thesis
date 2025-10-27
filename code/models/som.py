@@ -271,12 +271,13 @@ class PSOM(Model):
         """
 
         q = self.soft_assignment(x)
+        q_ng = self.soft_assignment(x.detach())
 
         # Commitment loss
         commit_loss = self.commitment_loss(q, p)
 
         # SOM loss
-        soft_som_loss = self.soft_som_loss(q)
+        soft_som_loss = self.soft_som_loss(q_ng)
 
         # Total loss
         loss = self.gamma * commit_loss + self.beta * soft_som_loss
