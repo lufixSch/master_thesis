@@ -252,7 +252,7 @@ def main():
         with open(res_path, mode="r") as f:
             static_vars = json.load(f)
 
-    print(f"Collected Static Variables: {sum([len(tab) for tab in static_vars])}")
+    print(f"Collected Static Variables: {sum([len(tab) for tab in static_vars.items()])}")
     for name, items in static_vars.items():
         print(f"| {name}: {len(items)}")
 
@@ -279,7 +279,7 @@ def main():
         with open(res_path, mode="r") as f:
             label_vars = json.load(f)
 
-    print(f"Collected Label Variables: {sum([len(tab) for tab in label_vars])}")
+    print(f"Collected Label Variables: {sum([len(tab) for tab in label_vars.items()])}")
     for name, items in label_vars.items():
         print(f"| {name}: {len(items)}")
 

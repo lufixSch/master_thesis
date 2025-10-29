@@ -1,12 +1,10 @@
 from abc import ABC, abstractmethod
-from typing import Any, Literal, cast
+from typing import Any, Literal, Self, cast
 
-import numpy as np
 from numpy import float64, int8
 from numpy.typing import NDArray
 import pandas as pd
 from pandas import DataFrame, Series
-from tables import Unknown
 
 from .tables import eICUTable
 
@@ -18,16 +16,37 @@ class StaticFeature(ABC):
     """DType to which the column should be casted"""
 
     @classmethod
-    def subclass_names(cls) -> list[str]:
-        """List of class names of all subclasses of the `StaticFeature` class"""
+    def subclasses(cls) -> list[type[Self]]:
+        """List of subclasses of this class. Recursively includes subclasses of subclasses"""
 
-        return [cl.__name__ for cl in StaticFeature.__subclasses__()]
+        classes = []
+        for cl in cls.__subclasses__():
+            classes.append(cl)
+            classes.extend(cl.subclasses())
+
+        return classes
+
+    @classmethod
+    def get_column(
+        cls, df: DataFrame, column: str, dedublicate: bool = False
+    ) -> Series:
+        """Returns column for the feature.
+
+        If `dedublicate` is true only the first entry for each patient is chosen
+        """
+
+        feat: Series = cast(Series, df[column]).astype(cls.dtype)
+
+        if not dedublicate:
+            return feat
+
+        return feat.groupby(level=0).first(skipna=False)
 
     @classmethod
     def get_cls(cls, class_name: str) -> type["StaticFeature"]:
         """Get specific StaticFeature from its type string"""
 
-        for cl in StaticFeature.__subclasses__():
+        for cl in StaticFeature.subclasses():
             if cl.__name__ != class_name:
                 continue
 
@@ -46,8 +65,10 @@ class StaticFeature(ABC):
         """
 
     @abstractmethod
-    def encode(self, df: DataFrame, column: str) -> DataFrame:
+    def encode(self, df: DataFrame, column: str, dedublicate: bool = True) -> DataFrame:
         """Encodes the feature as an input to the neural Network
+
+        If `dedublicate` is true only one column per patient will be returned
 
         NOTE: `df` must contain the required columns for this feature
 
@@ -99,8 +120,8 @@ class NumericFeature(StaticFeature):
             "outlier_rejection": "normal",
         }
 
-    def encode(self, df: DataFrame, column: str) -> DataFrame:
-        feat = cast(Series, df[column]).astype(float64)
+    def encode(self, df: DataFrame, column: str, dedublicate: bool = True) -> DataFrame:
+        feat = self.get_column(df, column, dedublicate)
 
         # Reject outliers
         if self.outlier_rejection == "normal":
@@ -157,8 +178,9 @@ class NumericStringFeature(StaticFeature):
 
         return conf
 
-    def encode(self, df: DataFrame, column: str) -> DataFrame:
-        feat: Series = cast(Series, df[column].copy())
+    def encode(self, df: DataFrame, column: str, dedublicate: bool = True) -> DataFrame:
+        feat = self.get_column(df, column, dedublicate).copy()
+
         for key, val in self.mappings.items():
             feat[feat == key] = val
 
@@ -176,6 +198,7 @@ class CategoricalFeature(StaticFeature):
         categories: list[str],
         default: int,
         method: Literal["one-hot", "label"],
+        multiple_per_patient: bool,
     ) -> None:
         assert method in ["one-hot", "label"], (
             "Encoding method must be one of 'one-hot' or 'label'"
@@ -184,6 +207,7 @@ class CategoricalFeature(StaticFeature):
         self.categories = categories
         self.default = default
         self.method = method
+        self.multiple_per_patient = multiple_per_patient
 
     @classmethod
     def default_config(
@@ -196,16 +220,89 @@ class CategoricalFeature(StaticFeature):
             "categories": categories,
             "default": 0,
             "method": "one-hot",
+            "multiple_per_patient": False,
         }
 
-    def encode(self, df: DataFrame, column: str) -> DataFrame:
-        feat: Series = cast(Series, df[column]).astype("category")
+    def encode(self, df: DataFrame, column: str, dedublicate: bool = True) -> DataFrame:
+        feat = self.get_column(
+            df, column, dedublicate=(not self.multiple_per_patient) and dedublicate
+        )
 
         # Overwrite categories with categories from config, unknown categories will be NaN
         feat = feat.cat.set_categories(self.categories)
 
         # Replace unseen categories with default value
-        feat[feat.isna()] = self.categories[self.default]
+        if self.default != -1:
+            feat[feat.isna()] = self.categories[self.default]
+
+        if self.method == "one-hot":
+            dummies = pd.get_dummies(feat, prefix=column, drop_first=False)
+
+            if self.multiple_per_patient & dedublicate:
+                dummies = dummies.groupby(level=0).any()
+
+            return dummies.astype(int8)
+        else:
+            labels = cast(Series, feat.cat.codes)
+
+            if self.multiple_per_patient & dedublicate:
+                print(
+                    "WARNING: Grouping categories is not supported for label encoding!"
+                )
+
+            return labels.to_frame()
+
+
+class GroupedCategoricalFeature(StaticFeature):
+    """Categorical features with grouped mapping"""
+
+    dtype = "category"
+
+    def __init__(
+        self,
+        categories: list[str],
+        mappings: dict[str, str],
+        default: int,
+        method: Literal["one-hot", "label"],
+    ) -> None:
+        assert method in ["one-hot", "label"], (
+            "Encoding method must be one of 'one-hot' or 'label'"
+        )
+
+        self.categories = categories
+        self.mappings = mappings
+        self.default = default
+        self.method = method
+
+    @classmethod
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
+        feat = cast(Series, df[column]).astype("category")
+        categories = feat.cat.categories.to_list()
+
+        return {
+            "categories": categories,
+            "mappings": {},
+            "default": 0,
+            "method": "one-hot",
+        }
+
+    def map_category(self, category: str):
+        """Map category according to config"""
+
+        return self.mappings.get(category, category)
+
+    def encode(self, df: DataFrame, column: str, dedublicate: bool = True) -> DataFrame:
+        feat = self.get_column(df, column, dedublicate)
+        feat = cast(Series, feat.apply(self.map_category).astype("category"))
+
+        # Overwrite categories with categories from config, unknown categories will be NaN
+        feat = feat.cat.set_categories(self.categories)
+
+        # Replace unseen categories with default value
+        if self.default is not None:
+            feat[feat.isna()] = self.categories[self.default]
 
         if self.method == "one-hot":
             dummies = pd.get_dummies(feat, prefix=column, drop_first=False).astype(int8)
@@ -213,6 +310,65 @@ class CategoricalFeature(StaticFeature):
         else:
             labels = feat.cat.codes
             return labels.to_frame()
+
+
+class CategoricalPathFeature(StaticFeature):
+    """Categorical path based features, which require preprocessing to clean up the path"""
+
+    dtype = "category"
+
+    def __init__(
+        self,
+        categories: list[str],
+        default: int,
+        method: Literal["one-hot", "label"],
+        multiple_per_patient: bool,
+        drop: int,
+        keep: int,
+    ) -> None:
+        assert method in ["one-hot", "label"], (
+            "Encoding method must be one of 'one-hot' or 'label'"
+        )
+
+        self.cat = CategoricalFeature(categories, default, method, multiple_per_patient)
+        self.drop = drop
+        self.keep = keep
+
+    @classmethod
+    def _map_path(cls, path: str, drop: int, keep: int):
+        """Reformat path with the given options"""
+
+        segments = path.split("/")
+        return "/".join(segments[drop : drop + keep])
+
+    @classmethod
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
+        drop: int = kwargs["drop"]
+        assert type(drop) is int, "`drop` must be of type `int`"
+
+        keep: int = kwargs["keep"]
+        assert type(keep) is int, "`keep` must be of type `int`"
+
+        feat = cast(Series, df[column]).astype("category")
+        feat = feat.apply(lambda c: cls._map_path(c, drop, keep)).astype("category")
+
+        categories = feat.cat.categories.to_list()
+
+        return {
+            "categories": categories,
+            "default": 0,
+            "method": "one-hot",
+            "group_per_patient": True,
+            "drop": drop,
+            "keep": keep,
+        }
+
+    def encode(self, df: DataFrame, column: str, dedublicate: bool = True) -> DataFrame:
+        df[column] = df[column].apply(lambda c: self._map_path(c, self.drop, self.keep))
+
+        return self.cat.encode(df, column, dedublicate)
 
 
 def static_encoding_configs(
@@ -262,7 +418,11 @@ def static_join_tables(
 
             columns.append(col)
 
-    return pd.concat(columns, axis=1)
+    df: DataFrame = columns[0]
+    for sub_df in columns[1:]:
+        df = df.join(sub_df, how="outer")
+
+    return df
 
 
 def static_encode(

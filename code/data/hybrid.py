@@ -5,32 +5,37 @@ but can/should still be transformed into a timeseries signal
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Literal, cast
+from typing import Any, Literal, Self, cast
 
 import numpy as np
 from numpy.typing import NDArray
 import pandas as pd
-from pandas import DataFrame, Timedelta
+from pandas import DataFrame, Series, Timedelta
 import parmap
 
 from .tables import eICUTable, eICUTimeseriesTable
-from .static import CategoricalFeature
+from .static import CategoricalFeature, GroupedCategoricalFeature
 
 
 class HybridFeature(ABC):
     """Abstract feature class to make selection and encoding of hybrid features extensible and modular"""
 
     @classmethod
-    def subclass_names(cls) -> list[str]:
-        """List of class names of all subclasses of the `HybridFeature` class"""
+    def subclasses(cls) -> list[type[Self]]:
+        """List of subclasses of this class. Recursively includes subclasses of subclasses"""
 
-        return [cl.__name__ for cl in HybridFeature.__subclasses__()]
+        classes = []
+        for cl in cls.__subclasses__():
+            classes.append(cl)
+            classes.extend(cl.subclasses())
+
+        return classes
 
     @classmethod
     def get_cls(cls, class_name: str) -> type["HybridFeature"]:
         """Get specific StaticFeature from its type string"""
 
-        for cl in HybridFeature.__subclasses__():
+        for cl in HybridFeature.subclasses():
             if cl.__name__ != class_name:
                 continue
 
@@ -83,17 +88,18 @@ class HybridFeature(ABC):
         """
 
 
-class DischargeFeature(HybridFeature):
-    """Feature representing the discharge status"""
+class HybridCategoricalFeature(HybridFeature):
+    """Categorical feature extended over Time"""
 
     def __init__(
         self,
         categories: list[str],
         default: int,
         method: Literal["one-hot", "label"],
+        multiple_per_patient: bool,
         back_fill: list[int],
     ) -> None:
-        self.cat = CategoricalFeature(categories, default, method)
+        self.cat = CategoricalFeature(categories, default, method, multiple_per_patient)
         self.back_fill = back_fill
 
     @classmethod
@@ -113,7 +119,7 @@ class DischargeFeature(HybridFeature):
             col = f"{column}_{steps}"
             df[col] = df[column].bfill(limit=steps)
 
-            subsets.append(self.cat.encode(df, col))
+            subsets.append(self.cat.encode(df, col, dedublicate=False))
 
         return pd.concat(subsets, axis=1)
 
@@ -137,6 +143,69 @@ class DischargeFeature(HybridFeature):
         # Set last value to the discharge value
         if not df.empty:
             timegrid.iloc[-1] = df.iloc[0][column]
+
+        return timegrid
+
+
+class HybridGroupedCategoricalFeature(HybridFeature):
+    """Categorical feature with grouped mapping"""
+
+    def __init__(
+        self,
+        categories: list[str],
+        mappings: dict[str, str],
+        default: int,
+        method: Literal["one-hot", "label"],
+        back_fill: list[int],
+    ) -> None:
+        self.cat = GroupedCategoricalFeature(categories, mappings, default, method)
+        self.back_fill = back_fill
+
+    @classmethod
+    def default_config(
+        cls, df: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
+        conf = GroupedCategoricalFeature.default_config(df, column, kwargs)
+        conf["back_fill"] = [6, 12, 24]
+
+        return conf
+
+    def encode(self, df: DataFrame, column: str, freq: str) -> DataFrame:
+        df = df.resample(freq).last()
+
+        subsets = [self.cat.encode(df, column)]
+        for steps in self.back_fill:
+            col = f"{column}_{steps}"
+            df[col] = df[column].bfill(limit=steps)
+
+            subsets.append(self.cat.encode(df, col, dedublicate=False))
+
+        return pd.concat(subsets, axis=1)
+
+    def timegrid(
+        self,
+        df: DataFrame,
+        column: str,
+        start: Timedelta,
+        end: Timedelta,
+        resolution: str,
+    ) -> DataFrame:
+        feat = cast(
+            Series, df[column].apply(self.cat.map_category).astype(self.cat.dtype)
+        )
+
+        # Create empty DataFrame with time index
+        time_index = pd.timedelta_range(start=start, end=end, freq=resolution)
+        timegrid = pd.DataFrame(index=time_index)
+
+        # Initialize empty column
+        timegrid[column] = pd.NA
+        timegrid[column] = timegrid[column].astype("category")
+        timegrid[column] = timegrid[column].cat.set_categories(self.cat.categories)
+
+        # Set last value to the discharge value
+        if not df.empty:
+            timegrid.iloc[-1] = feat.iloc[-1]
 
         return timegrid
 

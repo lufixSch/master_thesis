@@ -1,7 +1,12 @@
 """Seperate module containing default configruations for the data preprocessor to clean up main file"""
 
-from .static import CategoricalFeature, NumericFeature, NumericStringFeature
-from .hybrid import DischargeFeature
+from .static import (
+    CategoricalFeature,
+    NumericFeature,
+    NumericStringFeature,
+    CategoricalPathFeature,
+)
+from .hybrid import HybridCategoricalFeature, HybridGroupedCategoricalFeature
 
 # Default configuration for static variables
 # Structure: {
@@ -26,7 +31,21 @@ STATIC_VARIABLES = {
             "class": NumericFeature.__name__,
             "column": "admissionheight",
         },
-    ]
+        {
+            "name": "weight",
+            "class": NumericFeature.__name__,
+            "column": "admissionweight",
+        },
+    ],
+    "pastHistory": [
+        {
+            "name": "drugs",
+            "class": CategoricalPathFeature.__name__,
+            "column": "pasthistorypath",
+            "drop": 4,
+            "keep": 2,
+        }
+    ],
 }
 
 
@@ -43,8 +62,13 @@ LABEL_VARIABLES = {
     "patient": [
         {
             "name": "mortality",
-            "class": DischargeFeature.__name__,
+            "class": HybridCategoricalFeature.__name__,
             "column": "unitdischargestatus",
-        }
+        },
+        {
+            "name": "discharge",
+            "class": HybridGroupedCategoricalFeature.__name__,
+            "column": "unitdischargelocation",
+        },
     ]
 }
