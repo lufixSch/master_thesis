@@ -141,7 +141,7 @@ class VAE(Model):
 
         return {
             "base": self.base.hyperparameters,
-            "kl_weight": self.kl_weight,
+            "kl_weight": self._initial_kl_weight,
             "model_type": {
                 "error": "mse" if isinstance(self, MseVAE) else "prob",
                 "base": self.base.__class__.__name__,

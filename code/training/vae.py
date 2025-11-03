@@ -89,9 +89,13 @@ def train_vae(
     tuner: Trial | None = None,
     stage_name: tuple[str, str] = ("Train", "Val"),
 ) -> tuple[tuple[int, float], tuple[int, float]]:
-    data_shape = train_loader.dataset[0][0].shape
+    # Save training config for reproducebility
+    conf.save(model_dir / "training_config.json", overwrite=True)
 
+    # Initialize Model if not provided
     if model is None:
+        data_shape = train_loader.dataset[0][0].shape
+
         encoder_decoder = EncoderDecoder.build(
             conf.encoder_decoder_type,
             input_length=data_shape[0],
@@ -108,6 +112,7 @@ def train_vae(
             device=device,
         ).to(device)
 
+    # Initialize Optimizers
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer,
@@ -118,6 +123,7 @@ def train_vae(
         m=1 / conf.kl_anneal_time, warmup=conf.kl_anneal_warmup, max=conf.kl_weight_max
     )
 
+    # Training loop
     best_train_loss: tuple[int, float] = (0, math.inf)
     best_val_loss: tuple[int, float] = (0, math.inf)
 
@@ -183,9 +189,6 @@ def train_vae(
             ]
             grad_norm_sum += grad_norm(model)
 
-        scheduler.step()
-        model.kl_weight = kl_scheduler.step(model.kl_weight)
-
         batch_cnt = len(train_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
@@ -227,7 +230,7 @@ def train_vae(
                     sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
                 ]
 
-        batch_cnt = len(train_loader)
+        batch_cnt = len(val_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
 
@@ -258,11 +261,16 @@ def train_vae(
                 },
             )
 
+        # Update for parameter tuning
         if tuner:
             tuner.report(avg_val_loss, epoch)
 
             if tuner.should_prune():
                 raise optuna.exceptions.TrialPruned()
+
+        # Update schedulers
+        scheduler.step()
+        model.kl_weight = kl_scheduler.step(model.kl_weight)
 
     model.save(
         model_dir / "final.pth",
@@ -336,8 +344,6 @@ def main():
                 "skip_con": args.skip_connections,
             },
         )
-
-    conf.save(model_dir / "training_config.json", overwrite=True)
 
     print("Training Configuration:")
     print("-" * 30)

@@ -46,6 +46,7 @@ class DPSOM(Model):
         self.vae = vae
         self.encode = self.vae.encode
         self.decode = self.vae.decode
+        self.forward = self.vae.forward
 
         self.psom = PSOM(som_dim, vae.latent_dim, alpha, beta, gamma, device)
         self.soft_assignment = self.psom.soft_assignment
@@ -59,27 +60,6 @@ class DPSOM(Model):
     @kl_weight.setter
     def kl_weight(self, val: float):
         self.vae.kl_weight = val
-
-    def forward(
-        self, x: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Forward pass through the VAE (For training)
-
-        Returns:
-            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - Reconstructed input mean tensor.
-                - Reconstructed input standard deviation tensor.
-                - Latent mean tensor.
-                - Latent log variance tensor.
-                - Sampled latent space tensor.
-        """
-
-        z_mean, z_log_var = self.encode(x)
-        z = self.sample(z_mean, z_log_var)
-
-        x_hat_mean, x_hat_std = self.decode(z)
-
-        return x_hat_mean, x_hat_std, z_mean, z_log_var, z
 
     def loss(
         self,

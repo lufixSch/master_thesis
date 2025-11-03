@@ -196,7 +196,7 @@ class PSOM(Model):
         assert (dist_flat >= 0).all(), "Distance should never be negative"
 
         # Add epsilon to reduce numerical instability when something is divided by q
-        q = (EPSILON + 1.0 / (1.0 + dist_flat / self.alpha)) ** (
+        q = EPSILON + (1.0 / (1.0 + dist_flat / self.alpha)) ** (
             (self.alpha + 1.0) / 2.0
         )
         return q / q.sum(dim=-1, keepdim=True)

@@ -41,9 +41,12 @@ def train_som(
     tuner: Trial | None = None,
     stage_name: tuple[str, str] = ("Train", "Val"),
 ) -> tuple[tuple[int, float], tuple[int, float]]:
+    # Save training config for reproducebility
+    conf.save(model_dir / "training_config.json", overwrite=True)
+
     vae = vae.to(device)
 
-    # Initialize SOM
+    # Initialize SOM if not provided
     if som is None:
         som = SOM(
             dim=conf.dim,
@@ -51,6 +54,7 @@ def train_som(
             device=device,
         ).to(device)
 
+    # Initialize Optimizers
     optimizer = torch.optim.Adam(som.parameters(), lr=conf.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer,
@@ -58,6 +62,7 @@ def train_som(
         gamma=conf.decay_factor,
     )
 
+    # Training loop
     best_train_loss: tuple[int, float] = (0, math.inf)
     best_val_loss: tuple[int, float] = (0, math.inf)
 
@@ -103,8 +108,6 @@ def train_som(
                 sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
             ]
             grad_norm_sum += grad_norm(som)
-
-        scheduler.step()
 
         batch_cnt = len(train_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
@@ -155,7 +158,7 @@ def train_som(
             best_val_loss = (epoch, avg_val_loss)
 
             som.save(
-                model_dir / "final.pth",
+                model_dir / "best.pth",
                 training_state={
                     "epoch": epoch,
                     "lr": scheduler.get_last_lr()[0],
@@ -174,11 +177,15 @@ def train_som(
                 },
             )
 
+        # Update for parameter tuning
         if tuner:
             tuner.report(avg_val_loss, epoch)
 
             if tuner.should_prune():
                 raise optuna.exceptions.TrialPruned()
+
+        # Update schedulers
+        scheduler.step()
 
     som.save(model_dir / "final.pth")
 
@@ -221,8 +228,6 @@ def main():
             sample_z=args.sample_z,
             max_gradient=args.max_gradient,
         )
-
-    conf.save(model_dir / "training_config.json", overwrite=True)
 
     print("Training Configuration:")
     print("-" * 30)

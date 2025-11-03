@@ -71,6 +71,7 @@ class DPSOMTrainingConfig(TrainingConfig):
 def run_eval(
     name: str,
     epoch: int,
+    sample_z: bool,
     model: DPSOM,
     val_loader: DataLoader,
     batch_size: int,
@@ -96,8 +97,10 @@ def run_eval(
         q_all = torch.Tensor().to(device)
         for batch, _, _ in val_loader:
             x = batch.to(device)
-            _, _, _, _, z = model(x)
-            q_all = torch.concat([q_all, model.soft_assignment(z)])
+            _, _, z_mean, _, z = model(x)
+            q_all = torch.concat(
+                [q_all, model.soft_assignment(z if sample_z else z_mean)]
+            )
 
         target_p = model.target_distribution(q_all)
 
@@ -111,7 +114,7 @@ def run_eval(
                 x_hat_std,
                 z_mean,
                 z_log_var,
-                z,
+                z if sample_z else z_mean,
                 target_p[i * batch_size : (i + 1) * batch_size],
             )
 
@@ -124,7 +127,6 @@ def run_eval(
         writer.add_scalar(f"{name}/{loss_name}", loss_sum / batch_cnt, epoch)
 
     avg_val_loss = loss_sums[0] / batch_cnt
-
     return avg_val_loss
 
 
@@ -141,7 +143,16 @@ def train_dpsom(
     stage_name: tuple[str, str] = ("Train", "Val"),
 ):
     # Initial Evaluation
-    run_eval(stage_name[1], 0, model, val_loader, conf.batch_size, device, writer)
+    run_eval(
+        stage_name[1],
+        0,
+        conf.sample_z,
+        model,
+        val_loader,
+        conf.batch_size,
+        device,
+        writer,
+    )
 
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
@@ -195,12 +206,12 @@ def train_dpsom(
             writer.add_scalar(
                 f"{stage_name[0]} (Values)/X Std",
                 torch.exp(0.5 * x_hat_std).mean(),
-                ((conf.vae_epochs + epoch - 1) * len(train_loader)) + i,
+                (epoch - 1) * len(train_loader) + i,
             )
             writer.add_scalar(
                 f"{stage_name[0]} (Values)/Z Std",
                 torch.exp(0.5 * z_log_var).mean(),
-                (conf.vae_epochs + epoch - 1) * len(train_loader) + i,
+                (epoch - 1) * len(train_loader) + i,
             )
 
             if debug:
@@ -213,7 +224,7 @@ def train_dpsom(
                 x_hat_std,
                 z_mean,
                 z_log_var,
-                z,
+                z if conf.sample_z else z_mean,
                 target_p[i * conf.batch_size : (i + 1) * conf.batch_size],
             )
             loss = losses[0]  # Total Loss
@@ -243,9 +254,6 @@ def train_dpsom(
             ]
             grad_norm_sum += grad_norm(model)
 
-        scheduler.step()
-        model.kl_weight = kl_scheduler.step(model.kl_weight)
-
         batch_cnt = len(train_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
@@ -263,7 +271,14 @@ def train_dpsom(
 
         # Validation phase
         avg_val_loss = run_eval(
-            stage_name[1], epoch, model, val_loader, conf.batch_size, device, writer
+            stage_name[1],
+            epoch,
+            conf.sample_z,
+            model,
+            val_loader,
+            conf.batch_size,
+            device,
+            writer,
         )
         if avg_val_loss <= best_val_loss[1]:
             best_val_loss = (epoch, avg_val_loss)
@@ -291,11 +306,16 @@ def train_dpsom(
                 },
             )
 
+        # Update for parameter tuning
         if tuner:
             tuner.report(avg_val_loss, epoch)
 
             if tuner.should_prune():
                 raise optuna.exceptions.TrialPruned()
+
+        # Update schedulers
+        scheduler.step()
+        model.kl_weight = kl_scheduler.step(model.kl_weight)
 
     model.save(
         model_dir / "final.pth",
@@ -554,11 +574,16 @@ def main():
         model.to(args.device)
 
         # Save VAE checkpoint for reproducebility
+        (model_dir / "vae").mkdir(parents=True, exist_ok=True)
         vae.save(model_dir / "vae" / "final.pth")
 
         # Adjust config
         conf.latent_dim = vae.latent_dim
         conf.dropout = vae.dropout
+
+        # TODO: Remove this workaround
+        model.kl_weight = conf.kl_weight
+        model.vae._initial_kl_weight = conf.kl_weight
 
         # Skip VAE pretraining
         args.skip_vae = True
