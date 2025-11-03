@@ -59,6 +59,25 @@ def som_morans_i(
     return morans_i(node_labels.flatten(), weights)
 
 
+def display_som_clustering(
+    name: str,
+    title: str,
+    centroids: np.ndarray,
+    labels: np.ndarray,
+    som_dim: tuple[int, int],
+    som_embeddings: np.ndarray,
+    save_dir: Path,
+):
+    morans_i = som_morans_i(centroids, labels, dim=som_dim, som=som_embeddings)
+    print(f"Average {title}: {labels.mean()}, Morans I: {morans_i}")
+
+    labeled_som(centroids, labels, dim=som_dim, title=title)
+    savefig(save_dir / f"{name}.pdf")
+    plt.clf()
+
+    return morans_i
+
+
 def display_som(
     save_dir: Path,
     vae: ProbVAE,
@@ -90,77 +109,40 @@ def display_som(
 
     som_embeddings = som.embeddings.cpu().numpy()
 
-    mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 0]
-    morans_i_mortality = som_morans_i(
-        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
-    )
-    print(
-        f"Average mortality_rate: {mortality_rate.mean()}, Morans I: {morans_i_mortality}"
-    )
+    # SOM Clustering
+    morans_i = {}
 
-    labeled_som(train_centroids, mortality_rate, dim=som.dim, title="Mortality")
-    savefig(save_dir / "mortality_rate.pdf")
-    plt.clf()
+    for i, look_ahead in enumerate([0, 6, 12, 24]):
+        name_postfix = f"_{look_ahead}" if look_ahead > 0 else ""
+        title_postfix = f" ({look_ahead}h look ahead)" if look_ahead > 0 else ""
 
-    mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 1]
-    morans_i_mortality_6 = som_morans_i(
-        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
-    )
-    print(
-        f"Average mortality_rate_6: {mortality_rate.mean()}, Morans I: {morans_i_mortality_6}"
-    )
+        mortality_name = "mortality_rate" + name_postfix
+        mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, i]
+        morans_i[mortality_name] = display_som_clustering(
+            mortality_name,
+            "Mortality" + title_postfix,
+            train_centroids,
+            mortality_rate,
+            som.dim,
+            som_embeddings,
+            save_dir,
+        )
 
-    labeled_som(
-        train_centroids,
-        mortality_rate,
-        dim=som.dim,
-        title="Mortality (6h look ahead)",
-    )
-    savefig(save_dir / "mortality_rate_6.pdf")
-    plt.clf()
-
-    mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 2]
-    morans_i_mortality_12 = som_morans_i(
-        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
-    )
-    print(
-        f"Average mortality_rate_12: {mortality_rate.mean()}, Morans I: {morans_i_mortality_12}"
-    )
-    labeled_som(
-        train_centroids,
-        mortality_rate,
-        dim=som.dim,
-        title="Mortality (12h look ahead)",
-    )
-    savefig(save_dir / "mortality_rate_12.pdf")
-    plt.clf()
-
-    mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, 3]
-    morans_i_mortality_24 = som_morans_i(
-        train_centroids, mortality_rate, dim=som.dim, som=som_embeddings
-    )
-    print(
-        f"Average mortality_rate_24: {mortality_rate.mean()}, Morans I: {morans_i_mortality_24}"
-    )
-    labeled_som(
-        train_centroids,
-        mortality_rate,
-        dim=som.dim,
-        title="Mortality (24h look ahead)",
-    )
-    savefig(save_dir / "mortality_rate_24.pdf")
-    plt.clf()
+        risk_name = "risk" + name_postfix
+        risk = train_labels.flatten(0, 1).cpu().numpy()[:, i + 4]
+        morans_i[risk_name] = display_som_clustering(
+            risk_name,
+            "Risk" + title_postfix,
+            train_centroids,
+            risk,
+            som.dim,
+            som_embeddings,
+            save_dir,
+        )
 
     savemetrics(
-        save_dir / "metrics.json",
-        {
-            "morans_i": {
-                "mortality": morans_i_mortality,
-                "mortality_6": morans_i_mortality_6,
-                "mortality_12": morans_i_mortality_12,
-                "mortality_24": morans_i_mortality_24,
-            }
-        },
+        save_dir / "som_clustering.json",
+        {"morans_i": morans_i},
     )
 
 
