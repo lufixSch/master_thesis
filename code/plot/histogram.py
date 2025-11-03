@@ -1,6 +1,5 @@
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
-import numpy as np
 from numpy import ndarray
 import pandas as pd
 
@@ -42,8 +41,6 @@ def histograms_with_percentile(
         columns = [col for col in df.columns if col not in ignore_columns]
 
     n_columns = len(columns)
-
-    # Calculate grid dimensions
     n_rows = (n_columns + 2) // 3
 
     _, axes = plt.subplots(n_rows, 3, figsize=(18, 6 * n_rows))
@@ -73,7 +70,7 @@ def histograms_with_percentile(
             axes[i].legend()
 
     # Hide any unused subplots
-    for j in range(len(columns) + 1, len(axes)):
+    for j in range(len(columns), len(axes)):
         axes[j].axis("off")
 
     plt.tight_layout()

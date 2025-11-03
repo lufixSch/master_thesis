@@ -20,7 +20,7 @@ dependencies = [
 
 [project.scripts]
 # Data analysis
-analyze_batch = "rlhpd.data.analyze_batch:main"
+analyze = "rlhpd.data.analyze:main"
 
 # Data Preprocessing
 preprocessor = "rlhpd.data.preprocessor:main"

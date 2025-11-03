@@ -383,8 +383,24 @@ class eICUTable:
         self.cache = cache
         self._df = None
 
+    @classmethod
+    def from_path(
+        cls,
+        path: Path,
+        key: str = "data",
+        chunksize: int = 10000,
+        cache: bool = False,
+    ):
+        """Initialize eICU table from a path"""
+
+        name = path.stem
+        location = path.parent
+
+        return cls(name, location, key, chunksize, cache)
+
     def _set_index(self, df: DataFrame) -> DataFrame:
-        df = df.set_index("patientunitstayid")
+        if "patientunitstayid" in df.columns:
+            df = df.set_index("patientunitstayid")
 
         return df
 
@@ -394,6 +410,9 @@ class eICUTable:
 
     def load(self, columns: list[str] | None = None) -> DataFrame:
         """Load whole table"""
+
+        if columns is not None and "patientunitstayid" not in columns:
+            columns = columns.copy() + ["patientunitstayid"]
 
         if self.cache:
             if self._df is None:
@@ -431,6 +450,22 @@ class eICUTimeseriesTable(eICUTable):
 
         self.ts_column = ts_column
 
+    @classmethod
+    def from_path(
+        cls,
+        path: Path,
+        ts_column: str,
+        key: str = "data",
+        chunksize: int = 10000,
+        cache: bool = False,
+    ):
+        """Initialize eICU table from a path"""
+
+        name = path.stem
+        location = path.parent
+
+        return cls(name, ts_column, location, key, chunksize, cache)
+
     def _set_index(self, df: DataFrame) -> DataFrame:
         if self.ts_column in df.columns:
             df = df.set_index(
@@ -449,3 +484,11 @@ class eICUTimeseriesTable(eICUTable):
             df = df.set_index("patientunitstayid")
 
         return df
+
+    def load(self, columns: list[str] | None = None) -> DataFrame:
+        """Load whole table"""
+
+        if columns is not None and self.ts_column not in columns:
+            columns = columns.copy() + [self.ts_column]
+
+        return super().load(columns)

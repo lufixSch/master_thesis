@@ -1,11 +1,15 @@
+import json
 from pathlib import Path
-import pandas as pd
-import parmap
 from argparse import ArgumentParser
 
 from ..const import PLOT_DIR
-from ..plot import histograms_with_percentile, savefig
-from .tables import eICUTable
+from ..plot import (
+    histograms_with_percentile,
+    timeseries_frequency,
+    timeseries_max_missing,
+    savefig,
+)
+from .tables import eICUTable, eICUTimeseriesTable
 
 
 def main():
@@ -16,9 +20,7 @@ def main():
         "name", help="Name of the data analysis (Will be used as a base to save plots)"
     )
     parser.add_argument("file", type=Path, help="Input HDF files")
-    parser.add_argument(
-        "--ignore", nargs="*", default=["patientunitstayid"], help="Columns to ignore"
-    )
+    parser.add_argument("--ignore", nargs="*", default=[], help="Columns to ignore")
     parser.add_argument(
         "--include",
         nargs="*",
@@ -53,7 +55,19 @@ def main():
         default=1,
         help="Number of processes to use for parallel file loading.",
     )
+    parser.add_argument(
+        "--time-column",
+        type=str,
+        help="Name of the column containing the timestamps (only for timeseries data)",
+    )
+    parser.add_argument(
+        "--patients",
+        type=Path,
+        help="Path to patients.json from preprocessing. Only patients in this file will be used to analyze the data.",
+    )
     args = parser.parse_args()
+
+    is_timeseries = args.time_column is not None
 
     # workaround to allow column names starting with '-'
     if args.include is not None and len(args.include) == 1:
@@ -64,8 +78,18 @@ def main():
 
     # Load and combine HDF files
     print("Loading data...")
-    table = eICUTable.from_path(args.file)
+    if is_timeseries:
+        table = eICUTimeseriesTable.from_path(args.file, args.time_column)
+    else:
+        table = eICUTable.from_path(args.file)
+
     df = table.load(columns=args.include)
+
+    if args.patients:
+        with open(args.patients, mode="r") as f:
+            patients = json.load(f)["patients"]
+
+        df = df.query("patientunitstayid in @patients")
 
     # Create and save plot
     print("Creating histograms...")
@@ -75,9 +99,30 @@ def main():
         include_columns=args.include,
         bins=args.bins,
         use_log=args.log,
-        percentiles=args.percentiles
+        percentiles=args.percentiles,
     )
     savefig(save_dir / "histogram.pdf")
+
+    if is_timeseries:
+        print("Calculate Frequency...")
+        timeseries_frequency(
+            df,
+            ignore_columns=args.ignore,
+            include_columns=args.include,
+            bins=args.bins,
+            use_log=args.log,
+        )
+        savefig(save_dir / "frequency.pdf")
+
+        print("Calculate Missing...")
+        timeseries_max_missing(
+            df,
+            ignore_columns=args.ignore,
+            include_columns=args.include,
+            bins=args.bins,
+            use_log=args.log,
+        )
+        savefig(save_dir / "max_missing.pdf")
 
 
 if __name__ == "__main__":
