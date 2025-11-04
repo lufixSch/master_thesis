@@ -6,13 +6,13 @@ import numpy as np
 import matplotlib.pyplot as plt
 from torch.utils.data import random_split
 
-
 from ..training import torch_deterministic, SomTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import SOM, ProbVAE
 from ..plot import (
     som_usage,
+    som_trajectory,
     labeled_som,
     savefig,
 )
@@ -89,6 +89,7 @@ def display_som(
 ):
     """Display different SOM metrics"""
 
+    # Pass Training data through SOM
     train_centroids = np.array([])
     for i in range(0, train_input.shape[0], BATCH_SIZE):
         batch = train_input[i : i + BATCH_SIZE]
@@ -103,6 +104,11 @@ def display_som(
             else np.concatenate([train_centroids, batch_centroids], axis=0)
         )
 
+    # Pass Validation data through SOM
+    z, _ = vae.encode(val_input)
+    val_rows, val_cols = som(z)
+    val_centroids = torch.stack([val_rows, val_cols], dim=2).cpu().numpy()
+
     som_usage(train_centroids, dim=som.dim)
     savefig(save_dir / "som_usage.pdf")
     plt.clf()
@@ -110,6 +116,8 @@ def display_som(
     som_embeddings = som.embeddings.cpu().numpy()
 
     # SOM Clustering
+    patients = [np.random.randint(0, val_input.shape[0]) for _ in range(5)]
+
     morans_i = {}
 
     for i, look_ahead in enumerate([0, 6, 12, 24]):
@@ -139,6 +147,17 @@ def display_som(
             som_embeddings,
             save_dir,
         )
+
+        # Plot Patient trajectories
+        labeled_som(
+            train_centroids,
+            mortality_rate,
+            dim=som.dim,
+            title="Patient Trajectory for Mortality" + title_postfix,
+        )
+        som_trajectory(val_centroids[patients])
+        savefig(save_dir / f"{mortality_name}_trajectory.pdf")
+        plt.clf()
 
     savemetrics(
         save_dir / "som_clustering.json",

@@ -2,6 +2,8 @@ import numpy as np
 from numpy import ndarray
 import matplotlib.pyplot as plt
 
+from .util import get_color
+
 
 def labeled_som(
     centroids: ndarray,
@@ -62,3 +64,24 @@ def som_usage(centroids: ndarray, dim: tuple[int, int], title: str = "SOM Usage"
     plt.title(title)
     plt.xlabel("X")
     plt.ylabel("Y")
+
+
+def som_trajectory(trajectories: ndarray):
+    """Plot trajectory on a existing SOM grid
+
+    NOTE: Expects the SOM grid already being plotted (for example with `som_usage` or `labeled_som`)
+
+    Args:
+        trajectories (ndarray[N, T, 2]): Multiple sequences of positions on the SOM grid
+    """
+
+    for i, trajectory in enumerate(trajectories):
+        x = trajectory[:, 0]
+        y = trajectory[:, 1]
+
+        # Plot the trajectory at the center of cluster
+        plt.plot(x, y, alpha=0.7, color=get_color(i))
+
+        # Mark start and end points
+        plt.scatter(x[0], y[0], color=get_color(i), s=50, marker="o")
+        plt.scatter(x[-1], y[-1], color=get_color(i), s=50, marker="x")
