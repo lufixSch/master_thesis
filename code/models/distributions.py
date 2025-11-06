@@ -1,8 +1,6 @@
 import math
 import torch
 
-from ..const import EPSILON
-
 
 class IndependentNormal:
     """Independent multivariate normal distribution parametrized by mean and log variance
@@ -65,4 +63,6 @@ class IndependentNormal:
         where N1 is our distribution and N2 is the standard normal.
         """
 
-        return - 0.5 * (1 + self.log_var - self.mean.pow(2) - self.log_var.exp())  # .sum(dim=-1)
+        return -0.5 * (
+            1 + self.log_var - self.mean.pow(2) - self.log_var.exp()
+        )  # .sum(dim=-1)
