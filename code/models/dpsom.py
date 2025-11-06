@@ -9,6 +9,8 @@ from .vae import ProbVAE
 from .som import PSOM
 from .base import Model
 
+from .distributions import IndependentNormal
+
 
 class DPSOM(Model):
     "DPSOM Model"
@@ -64,22 +66,18 @@ class DPSOM(Model):
     def loss(
         self,
         x: torch.Tensor,
-        x_hat_mean: torch.Tensor,
-        x_hat_std: torch.Tensor,
-        z_mean: torch.Tensor,
-        z_log_var: torch.Tensor,
-        z: torch.Tensor,
+        x_hat: IndependentNormal,
+        z: IndependentNormal,
+        z_sample: torch.Tensor,
         p: torch.Tensor,
     ):
         """Calculate the total loss for the DPSOM model.
 
         Args:
             x (torch.Tensor): Input tensor in original dimensions.
-            x_hat_mean (torch.Tensor): Reconstructed input mean tensor.
-            x_hat_std (torch.Tensor): Reconstructed input standard deviation tensor.
-            z_mean (torch.Tensor): Latent mean tensor.
-            z_log_var (torch.Tensor): Latent log variance tensor.
-            z (torch.Tensor): Sampled latent variable.
+            x_hat (IndependentNormal): Distribution modeling the reconstruction space given the latent sample
+            z (IndependentNormal): Distribution modeling the latent space given the input
+            z_sample (torch.Tensor): Sampled latent variable.
             p (torch.Tensor): Target distribution
 
         Returns:
@@ -92,12 +90,10 @@ class DPSOM(Model):
         """
 
         # Compute VAE Loss
-        vae_loss, recon_loss, kl_div = self.vae.loss(
-            x, x_hat_mean, x_hat_std, z_mean, z_log_var
-        )
+        vae_loss, recon_loss, kl_div = self.vae.loss(x, x_hat, z)
 
         # Compute PSOM Loss
-        psom_loss, commit_loss, soft_som_loss = self.psom.loss(z, p)
+        psom_loss, commit_loss, soft_som_loss = self.psom.loss(z_sample, p)
 
         return (
             self.theta * vae_loss + psom_loss,

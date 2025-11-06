@@ -110,30 +110,21 @@ class VAE(Model):
     def dropout(self):
         return self.base.dropout
 
-    def _model_latent_distribution(self, h: Tensor) -> tuple[Tensor, Tensor]:
+    def _model_latent_distribution(self, h: Tensor) -> IndependentNormal:
         """Models the latent representation of the input from the encoder output
 
         Args:
             h (torch.Tensor): Encoder output
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
-                - Distribution mean.
-                - Distribution log variance.
+            IndependentNormal: Latent distribution
         """
 
         mean, log_var = self.latent_mean(h), self.latent_logvar(h)
-        return (
+        return IndependentNormal(
             mean.view(-1, self.base.input_length, self.base.latent_dim),
             log_var.view(-1, self.base.input_length, self.base.latent_dim),
         )
-
-    def sample(self, mean: Tensor, log_var: Tensor) -> Tensor:
-        """Reparameterization trick to sample from latent space."""
-
-        std = torch.exp(0.5 * log_var)
-        eps = torch.randn_like(std)
-        return mean + eps * std
 
     @property
     def hyperparameters(self) -> dict[str, Any]:
@@ -211,13 +202,11 @@ class MseVAE(VAE):
 
         self.out_proj = nn.Linear(base.decoder_out_dim, base.input_channels)
 
-    def encode(self, x: Tensor) -> tuple[Tensor, Tensor]:
+    def encode(self, x: Tensor) -> IndependentNormal:
         """Encode the input values
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
-                - Latent mean tensor.
-                - Latent log variance tensor.
+            IndependentNormal: Latent distribution
         """
 
         h = self.base.encode(x)
@@ -236,38 +225,32 @@ class MseVAE(VAE):
             -1, self.base.input_length, self.base.input_channels
         )
 
-    def forward(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    def forward(self, x: Tensor) -> tuple[Tensor, IndependentNormal, Tensor]:
         """Forward pass through the VAE (For training)
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
                 - Reconstructed tensor.
-                - Latent mean tensor.
-                - Latent log variance tensor.
+                - Latent distribution
                 - Sampled latent space tensor.
         """
 
-        z_mean, z_log_var = self.encode(x)
-        z = self.sample(z_mean, z_log_var)
+        z = self.encode(x)
+        z_sample = z.sample()
 
-        x_hat = self.decode(z)
+        x_hat = self.decode(z_sample)
 
-        return x_hat, z_mean, z_log_var, z
+        return x_hat, z, z_sample
 
     def loss(
-        self,
-        x: torch.Tensor,
-        x_hat: torch.Tensor,
-        z_mean: torch.Tensor,
-        z_log_var: torch.Tensor,
+        self, x: torch.Tensor, x_hat: torch.Tensor, z: IndependentNormal
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
             x (torch.Tensor): Input tensor in original dimensions.
             x_hat (torch.Tensor): Reconstructed input tensor.
-            z_mean (torch.Tensor): Latent mean tensor.
-            z_log_var (torch.Tensor): Latent log variance tensor.
+            z (IndependentNormal): Latent distribution
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
@@ -280,10 +263,7 @@ class MseVAE(VAE):
         mse_loss = nn.functional.mse_loss(x_hat, x)
 
         # KL divergence loss
-        kl_div = (
-            -0.5
-            * (1 + z_log_var - z_mean.pow(2) - torch.exp(z_log_var))  # .sum(dim=-1)
-        ).mean()
+        kl_div = z.kl_div().mean()
 
         return mse_loss + self.kl_weight * kl_div, mse_loss, kl_div
 
@@ -305,40 +285,34 @@ class ProbVAE(VAE):
         self.decoder_mean = nn.Linear(base.decoder_out_dim, base.input_channels)
         self.decoder_log_var = nn.Linear(base.decoder_out_dim, base.input_channels)
 
-    def encode(self, x: Tensor) -> tuple[Tensor, Tensor]:
+    def encode(self, x: Tensor) -> IndependentNormal:
         """Encode the input values
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
-                - Latent mean tensor.
-                - Latent log variance tensor.
+            IndependentNormal: Latent distribution
         """
 
         h = self.base.encode(x)
         return self._model_latent_distribution(h)
 
-    def decode(self, z: Tensor) -> tuple[Tensor, Tensor]:
+    def decode(self, z: Tensor) -> IndependentNormal:
         """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
-                - Distribution mean.
-                - Distribution log variance.
+            IndependentNormal: Reconstruction space distribution
         """
 
         h = self.base.decode(z)
         return self._model_decoder_distribution(h)
 
-    def _model_decoder_distribution(self, h: Tensor) -> tuple[Tensor, Tensor]:
+    def _model_decoder_distribution(self, h: Tensor) -> IndependentNormal:
         """Models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution from the decoder output
 
         Args:
             h (torch.Tensor): Decoder output
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor]: A tuple containing:
-                - Distribution mean.
-                - Distribution log variance.
+            IndependentNormal: Distribution
         """
 
         mean, log_var = self.decoder_mean(h), self.decoder_log_var(h)
@@ -348,46 +322,40 @@ class ProbVAE(VAE):
         log_var = (10.0 - softplus(10.0 - log_var)).clamp(min=-1e2)
         # log_var = torch.clamp(log_var, min=-1e2, max=1e2)
 
-        return (
+        return IndependentNormal(
             mean.view(-1, self.base.input_length, self.base.input_channels),
             log_var.view(-1, self.base.input_length, self.base.input_channels),
         )
 
-    def forward(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+    def forward(self, x: Tensor) -> tuple[IndependentNormal, IndependentNormal, Tensor]:
         """Forward pass through the VAE (For training)
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - Reconstructed input mean tensor.
-                - Reconstructed input log variance tensor.
-                - Latent mean tensor.
-                - Latent log variance tensor.
+            Tuple[IndependentNormal, IndependentNormal, torch.Tensor]: A tuple containing:
+                - Distribution modeling the reconstruction space given the latent representation
+                - Distribution modeling the latent space given the input
                 - Sampled latent space tensor.
         """
 
-        z_mean, z_log_var = self.encode(x)
-        z = self.sample(z_mean, z_log_var)
+        z = self.encode(x)
+        z_sample = z.sample()
 
-        x_hat_mean, x_hat_log_var = self.decode(z)
+        x_hat = self.decode(z_sample)
 
-        return x_hat_mean, x_hat_log_var, z_mean, z_log_var, z
+        return x_hat, z, z_sample
 
     def loss(
         self,
         x: torch.Tensor,
-        x_hat_mean: torch.Tensor,
-        x_hat_log_var: torch.Tensor,
-        z_mean: torch.Tensor,
-        z_log_var: torch.Tensor,
+        x_hat: IndependentNormal,
+        z: IndependentNormal,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
             x (torch.Tensor): Input tensor in original dimensions.
-            x_hat_mean (torch.Tensor): Reconstructed input mean tensor.
-            x_hat_log_var (torch.Tensor): Reconstructed input log variance tensor.
-            z_mean (torch.Tensor): Latent mean tensor.
-            z_log_var (torch.Tensor): Latent log variance tensor.
+            x_hat (IndependentNormal): Distribution modeling the reconstruction space given the latent sample
+            z (IndependentNormal): Distribution modeling the latent space given the input
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
@@ -397,15 +365,10 @@ class ProbVAE(VAE):
         """
 
         # Reconstruction loss
-        dist = IndependentNormal(x_hat_mean, (0.5 * x_hat_log_var).exp())
-        # dist = Normal(x_hat_mean, torch.exp(0.5 * x_hat_log_var))
-        log_lh_loss = -torch.mean(dist.log_prob(x))
+        log_lh_loss = -torch.mean(x_hat.log_prob(x))
 
         # KL divergence loss
-        kl_div = (
-            -0.5
-            * (1 + z_log_var - z_mean.pow(2) - torch.exp(z_log_var))  # .sum(dim=-1)
-        ).mean()
+        kl_div = z.kl_div().mean()
 
         return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
 

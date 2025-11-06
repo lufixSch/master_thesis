@@ -15,7 +15,10 @@ from .vae import (
 from .som import SOM, PSOM
 from .dpsom import DPSOM
 
+from .distributions import IndependentNormal
+
 __all__ = [
+    "IndependentNormal",
     "RatschlabDPSOM",
     "RatschlabTDPSOM",
     "ProbVAE",

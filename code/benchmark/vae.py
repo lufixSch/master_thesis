@@ -33,8 +33,8 @@ def display_vae(
 
     ## Reconstruction Error
 
-    z, _ = model.encode(val_input)
-    x_hat, _ = model.decode(z)
+    z = model.encode(val_input).mean
+    x_hat = model.decode(z).mean
 
     train_mean = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
     reconstruction_error(
