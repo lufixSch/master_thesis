@@ -339,6 +339,7 @@ def main():
                 "rnn_type": args.rnn_type,
                 "hidden_dim": args.hidden_dim,
                 "num_layers": args.num_layers,
+                "skip_con": args.skip_connections,
             }
             if args.type == RnnEncoderDecoder.__name__
             else {
@@ -443,6 +444,7 @@ def tune():
                 "rnn_type": args.rnn_type,
                 "hidden_dim": args.hidden_dim,
                 "num_layers": args.num_layers,
+                "skip_con": args.skip_connections,
             }
             if args.type == RnnEncoderDecoder.__name__
             else {

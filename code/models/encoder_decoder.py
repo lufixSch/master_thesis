@@ -174,6 +174,7 @@ class RnnEncoderDecoder(EncoderDecoder):
         num_layers: int,
         dropout: float = 0,
         norm: Literal["batch", "layer"] | None = None,
+        skip_con: bool = False,
         **_,  # Drop not required parameters
     ) -> None:
         """
@@ -186,6 +187,7 @@ class RnnEncoderDecoder(EncoderDecoder):
             num_layers (int): Number of RNN layers.
             dropout (float): Dropout factor for the encoder.
             norm ("batch" | "layer" | None): Optionally add layer- or batchnorm to encoder (Default: None).
+            skip_con (bool): Whether to use skip connections or not.
         """
         super(RnnEncoderDecoder, self).__init__()
 
@@ -197,6 +199,7 @@ class RnnEncoderDecoder(EncoderDecoder):
         self.num_layers = num_layers
         self.dropout = dropout
         self.norm_type = norm
+        self.skip_con = skip_con
 
         RNN = (
             nn.LSTM
@@ -213,45 +216,72 @@ class RnnEncoderDecoder(EncoderDecoder):
                 f"rnn_type must be either 'lstm', 'rnn' or 'gru'. '{rnn_type}' is not a valid value!"
             )
 
-        # Encoder RNN
-        self.encoder = RNN(
-            input_size=input_channels,
-            hidden_size=hidden_dim,
-            num_layers=num_layers,
-            batch_first=True,
-            dropout=dropout,
-        )
-        self.encoder_out_dim = hidden_dim
-
-        self.norm = (
-            nn.LayerNorm(hidden_dim)
-            if norm == "layer"
-            else nn.BatchNorm1d(hidden_dim)
+        Norm = (
+            nn.BatchNorm1d
             if norm == "batch"
+            else nn.LayerNorm
+            if norm == "layer"
             else None
         )
 
-        # Decoder LSTM
-        self.decoder = RNN(
-            input_size=latent_dim,
-            hidden_size=hidden_dim,
-            num_layers=num_layers,
-            batch_first=True,
-        )
+        # Encoder RNN
+        self.encoder_proj = nn.Linear(input_channels, hidden_dim)
+        self.encoder_layers = nn.ModuleList([])
+        self.encoder_norm = nn.ModuleList([])
+
+        for _ in range(num_layers):
+            self.encoder_layers.append(RNN(hidden_dim, hidden_dim, batch_first=True))
+
+            if Norm:
+                self.encoder_norm.append(Norm(hidden_dim))
+
+        self.encoder_out_dim = hidden_dim
+
+        # Decoder RNN
+        self.decoder_proj = nn.Linear(latent_dim, hidden_dim)
+
+        self.decoder_layers = nn.ModuleList([])
+        self.decoder_norm = nn.ModuleList([])
+
+        for _ in range(num_layers):
+            self.decoder_layers.append(RNN(hidden_dim, hidden_dim, batch_first=True))
+
+            if Norm:
+                self.decoder_norm.append(Norm(hidden_dim))
+
         self.decoder_out_dim = hidden_dim
 
     def encode(self, x: Tensor) -> Tensor:
-        h, _ = self.encoder(x)
+        x = self.encoder_proj(x)
 
-        if self.norm:
-            h = self.norm(h)
+        for i, layer in enumerate(self.encoder_layers):
+            x_identity = x
 
-        return h  # .contiguous().view(-1, self.hidden_dim)
+            x, _ = layer(x)
+
+            if self.norm_type:
+                x = self.encoder_norm[i](x)
+
+            if self.skip_con:
+                x = x + x_identity
+
+        return x  # .contiguous().view(-1, self.hidden_dim)
 
     def decode(self, z: Tensor) -> Tensor:
-        h, _ = self.decoder(z)
+        z = self.decoder_proj(z)
 
-        return h  # .contiguous().view(-1, self.hidden_dim)
+        for i, layer in enumerate(self.decoder_layers):
+            z_identity = z
+
+            if self.norm_type:
+                z = self.decoder_norm[i](z)
+
+            z, _ = layer(z)
+
+            if self.skip_con:
+                z = z + z_identity
+
+        return z  # .contiguous().view(-1, self.hidden_dim)
 
     @property
     def hyperparameters(self) -> dict[str, Any]:
@@ -264,6 +294,7 @@ class RnnEncoderDecoder(EncoderDecoder):
             "num_layers": self.num_layers,
             "dropout": self.dropout,
             "norm": self.norm_type,
+            "skip_con": self.skip_con,
         }
 
 

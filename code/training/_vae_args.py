@@ -126,6 +126,7 @@ def hyperparameters(parser: ArgumentParser):
         help="Adds layer- or batchnorm to encoder",
     )
 
+
 def model_specific(parser: ArgumentParser):
     """Model specific hyperparameters"""
 
@@ -152,6 +153,11 @@ def model_specific(parser: ArgumentParser):
         help="[(Hybrid) RNN] Dimension of the hidden staten in the RNN layers",
     )
     parser.add_argument(
+        "--skip-connections",
+        action="store_true",
+        help="[(Hybrid) RNN] Use skip connections",
+    )
+    parser.add_argument(
         "--num-layers", type=int, default=3, help="[RNN] Number of layers to use"
     )
 
@@ -162,10 +168,4 @@ def model_specific(parser: ArgumentParser):
         nargs="+",
         default=[2000],
         help="[Hybrid RNN] Dimensions of the hidden layers in the feed-forward block",
-    )
-
-    parser.add_argument(
-        "--skip-connections",
-        action="store_true",
-        help="[Hybrid RNN] Use skip connections",
     )
