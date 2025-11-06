@@ -7,13 +7,15 @@ from .ratschlab_tdpsom import RatschlabTDPSOM
 from .vae import (
     ProbVAE,
     MseVAE,
+)
+from .som import SOM, PSOM
+from .dpsom import DPSOM
+from .encoder_decoder import (
     FCNNEncoderDecoder,
     RnnEncoderDecoder,
     HybridRnnEncoderDecoder,
     EncoderDecoder,
 )
-from .som import SOM, PSOM
-from .dpsom import DPSOM
 
 from .distributions import IndependentNormal
 

@@ -11,8 +11,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from ..const import EPSILON
-from .vae import ProbVAE, FCNNEncoderDecoder
+from .vae import ProbVAE
+from .encoder_decoder import FCNNEncoderDecoder
 from .base import Model
+from .distributions import IndependentNormal
 
 
 class RatschlabDPSOM(Model):
@@ -169,7 +171,7 @@ class RatschlabDPSOM(Model):
                 - Collumn coordinate
         """
 
-        z, _ = self.encode(x)
+        z, _ = self.encode(x).mean
         dist_flat = self.embedding_dist_flat(z)
 
         k = dist_flat.argmin(dim=-1)
@@ -190,18 +192,18 @@ class RatschlabDPSOM(Model):
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
                 - Reconstructed input mean tensor.
-                - Reconstructed input standard deviation tensor.
+                - Reconstructed input log variance tensor.
                 - Latent mean tensor.
                 - Latent log variance tensor.
                 - Sampled latent space tensor.
         """
 
-        z_mean, z_log_var = self.encode(x)
-        z = self.sample(z_mean, z_log_var)
+        z_dist = self.encode(x)
+        z = z_dist.sample()
 
-        x_hat_mean, x_hat_std = self.decode(z)
+        x_hat = self.decode(z)
 
-        return x_hat_mean, x_hat_std, z_mean, z_log_var, z
+        return x_hat.mean, x_hat.log_var, z_dist.mean, z_dist.log_var, z
 
     def embedding_dist_flat(self, z: torch.Tensor) -> torch.Tensor:
         """Calculate the distance between the centroids and a latent embedding"""
@@ -260,7 +262,7 @@ class RatschlabDPSOM(Model):
         self,
         x: torch.Tensor,
         x_hat_mean: torch.Tensor,
-        x_hat_std: torch.Tensor,
+        x_hat_log_var: torch.Tensor,
         z_mean: torch.Tensor,
         z_log_var: torch.Tensor,
         z: torch.Tensor,
@@ -291,7 +293,9 @@ class RatschlabDPSOM(Model):
 
         # Compute VAE Loss
         vae_loss, recon_loss, kl_div = self.vae_loss(
-            x, x_hat_mean, x_hat_std, z_mean, z_log_var
+            x,
+            IndependentNormal(x_hat_mean, x_hat_log_var),
+            IndependentNormal(z_mean, z_log_var),
         )
 
         # Compute SOM Loss
