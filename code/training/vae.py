@@ -139,29 +139,31 @@ def train_vae(
         for i, (batch, _, _) in enumerate(pbar):
             x = batch.to(device)
 
-            x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
+            x_hat, z_dist, z = model.forward(x)
 
             writer.add_scalar(
                 f"{stage_name[0]} (Values)/X Std",
-                torch.exp(0.5 * x_hat_log_var).mean(),
+                torch.exp(0.5 * x_hat.log_var).mean(),
                 ((epoch - 1) * len(train_loader)) + i,
             )
             writer.add_scalar(
                 f"{stage_name[0]} (Values)/Z Std",
-                torch.exp(0.5 * z_log_var).mean(),
+                torch.exp(0.5 * z_dist.log_var).mean(),
                 (epoch - 1) * len(train_loader) + i,
             )
 
             if (
-                has_invalid_values(x, x_hat_mean, x_hat_log_var, z, z_mean, z_log_var)
+                has_invalid_values(
+                    x, x_hat.mean, x_hat.log_var, z, z_dist.mean, z_dist.log_var
+                )
                 or debug
             ):
                 print_invalid_values(
-                    x=x, x_hat_mean=x_hat_mean, x_hat_log_var=x_hat_log_var
+                    x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var
                 )
-                print_invalid_values(z=z, z_mean=z_mean, z_log_var=z_log_var)
+                print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
 
-            losses = model.loss(x, x_hat_mean, x_hat_log_var, z_mean, z_log_var)
+            losses = model.loss(x, x_hat, z_dist)
             loss = losses[0]  # Total Loss
 
             if debug:
@@ -212,15 +214,17 @@ def train_vae(
         with torch.no_grad():
             for i, (batch, _, _) in enumerate(val_loader):
                 x = batch.to(device)
-                x_hat_mean, x_hat_log_var, z_mean, z_log_var, z = model(x)
+                x_hat, z_dist, z = model.forward(x)
 
                 if debug:
                     print_invalid_values(
-                        x=x, x_hat_mean=x_hat_mean, x_hat_log_var=x_hat_log_var
+                        x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var
                     )
-                    print_invalid_values(z=z, z_mean=z_mean, z_log_var=z_log_var)
+                    print_invalid_values(
+                        z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var
+                    )
 
-                losses = model.loss(x, x_hat_mean, x_hat_log_var, z_mean, z_log_var)
+                losses = model.loss(x, x_hat, z_dist)
                 loss = losses[0]  # Total Loss
 
                 if debug:

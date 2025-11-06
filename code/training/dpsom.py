@@ -107,14 +107,12 @@ def run_eval(
         # Evaluate Model
         for i, (batch, _, _) in enumerate(val_loader):
             x = batch.to(device)
-            x_hat_mean, x_hat_std, z_mean, z_log_var, z = model(x)
+            x_hat, z_dist, z = model(x)
             losses = model.loss(
                 x,
-                x_hat_mean,
-                x_hat_std,
-                z_mean,
-                z_log_var,
-                z if sample_z else z_mean,
+                x_hat,
+                z_dist,
+                z if sample_z else z_dist.mean,
                 target_p[i * batch_size : (i + 1) * batch_size],
             )
 
@@ -192,8 +190,8 @@ def train_dpsom(
 
             for batch, _, _ in pbar:
                 x = batch.to(device)
-                _, _, z_mean, _, z = model(x)
-                q_all.append(model.soft_assignment(z if conf.sample_z else z_mean))
+                _, z_dist, z = model(x)
+                q_all.append(model.soft_assignment(z if conf.sample_z else z_dist.mean))
 
             target_p = model.target_distribution(torch.concat(q_all))
 
@@ -201,30 +199,30 @@ def train_dpsom(
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
         for i, (batch, _, _) in enumerate(pbar):
             x = batch.to(device)
-            x_hat_mean, x_hat_std, z_mean, z_log_var, z = model(x)
+            x_hat, z_dist, z = model(x)
 
             writer.add_scalar(
                 f"{stage_name[0]} (Values)/X Std",
-                torch.exp(0.5 * x_hat_std).mean(),
+                x_hat.std.mean(),
                 (epoch - 1) * len(train_loader) + i,
             )
             writer.add_scalar(
                 f"{stage_name[0]} (Values)/Z Std",
-                torch.exp(0.5 * z_log_var).mean(),
+                z_dist.std.mean(),
                 (epoch - 1) * len(train_loader) + i,
             )
 
             if debug:
-                print_invalid_values(x=x, x_hat_mean=x_hat_mean, x_hat_std=x_hat_std)
-                print_invalid_values(z=z, z_mean=z_mean, z_log_var=z_log_var)
+                print_invalid_values(
+                    x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var
+                )
+                print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
 
             losses = model.loss(
                 x,
-                x_hat_mean,
-                x_hat_std,
-                z_mean,
-                z_log_var,
-                z if conf.sample_z else z_mean,
+                x_hat,
+                z_dist,
+                z if conf.sample_z else z_dist.mean,
                 target_p[i * conf.batch_size : (i + 1) * conf.batch_size],
             )
             loss = losses[0]  # Total Loss
