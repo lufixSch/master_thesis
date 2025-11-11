@@ -24,8 +24,10 @@ def display_vae(
     save_dir: Path,
     model: ProbVAE,
     train_input: torch.Tensor,
+    train_input_static: torch.Tensor,
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
+    val_input_static: torch.Tensor,
     val_labels: torch.Tensor,
     time_sequence_len: int = 72,
 ):
@@ -33,7 +35,7 @@ def display_vae(
 
     ## Reconstruction Error
 
-    z = model.encode(val_input).mean
+    z = model.encode(val_input, val_input_static).mean
     x_hat = model.decode(z).mean
 
     train_mean = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
@@ -136,9 +138,11 @@ def main():
     val_subset = val_subset.indices
 
     train_input = data._timeseries[train_subset].to(args.device)
+    train_input_static = data._static[train_subset].to(args.device)
     train_labels = data._labels[train_subset].to(args.device)
 
     val_input = data._timeseries[val_subset].to(args.device)
+    val_input_static = data._static[val_subset].to(args.device)
     val_labels = data._labels[val_subset].to(args.device)
 
     print("Loading Model...")
@@ -149,8 +153,10 @@ def main():
             save_dir,
             model,
             train_input,
+            train_input_static,
             train_labels,
             val_input,
+            val_input_static,
             val_labels,
         )
 

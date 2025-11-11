@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Self
 
 import torch
 from torch import Tensor, nn
@@ -50,6 +50,17 @@ class VAE(Model):
     def dropout(self):
         return self.base.dropout
 
+    @classmethod
+    def subclasses(cls) -> list[type[Self]]:
+        """List of subclasses of this class. Recursively includes subclasses of subclasses"""
+
+        classes = []
+        for cl in cls.__subclasses__():
+            classes.append(cl)
+            classes.extend(cl.subclasses())
+
+        return classes
+
     def _model_latent_distribution(self, h: Tensor) -> IndependentNormal:
         """Models the latent representation of the input from the encoder output
 
@@ -74,7 +85,7 @@ class VAE(Model):
             "base": self.base.hyperparameters,
             "kl_weight": self._initial_kl_weight,
             "model_type": {
-                "error": "mse" if isinstance(self, MseVAE) else "prob",
+                "mode": self.__class__.__name__,
                 "base": self.base.__class__.__name__,
             },
         }
@@ -113,7 +124,7 @@ class VAE(Model):
     ) -> Self:
         """Initialize VAE just from Hyperparameters
 
-        This will initialize the correct Encoder/Decoder model based on `model_type`
+        This will initialize the correct VAE as well as Encoder/Decoder model based on `model_type`
 
         Raises error if this is called on the `VAE` base class. Error type must be chosen manually
         """
@@ -123,7 +134,18 @@ class VAE(Model):
         base_name = model_type["base"]
         base_class = EncoderDecoder.build(base_name, **base)
 
-        return cls(base_class, **kwargs, device=device)
+        vae_mode = model_type["mode"]
+
+        if cls.__name__ == vae_mode:
+            return cls(base_class, **kwargs, device=device)
+
+        for cl in cls.subclasses():
+            if cl.__name__ != vae_mode:
+                continue
+
+            return cl(base_class, **kwargs, device=device)
+
+        raise ValueError(f"Invalid VAE Class: {vae_mode}")
 
 
 class MseVAE(VAE):
@@ -140,7 +162,10 @@ class MseVAE(VAE):
         self.latent_mean = nn.Linear(base.encoder_out_dim, base.latent_dim)
         self.latent_logvar = nn.Linear(base.encoder_out_dim, base.latent_dim)
 
-        self.out_proj = nn.Linear(base.decoder_out_dim, base.input_channels)
+        self.x_out_proj = nn.Linear(base.decoder_out_dim, base.input_channels)
+        self.s_out_proj = nn.Linear(
+            base.decoder_out_dim_static, base.input_channels_static
+        )
 
     def encode(self, x: Tensor) -> IndependentNormal:
         """Encode the input values
@@ -156,12 +181,12 @@ class MseVAE(VAE):
         """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
 
         Returns:
-            torch.Tensor: The reconstructed input:
+            torch.Tensor: The reconstructed timeseries input:
         """
 
-        h = self.base.decode(z)
+        h, _ = self.base.decode(z)
 
-        return self.out_proj(h).view(
+        return self.x_out_proj(h).view(
             -1, self.base.input_length, self.base.input_channels
         )
 
@@ -170,7 +195,8 @@ class MseVAE(VAE):
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - Reconstructed tensor.
+                - Reconstructed timeseries tensor.
+                - Reconstructed static tensor (if exists).
                 - Latent distribution
                 - Sampled latent space tensor.
         """
@@ -178,18 +204,23 @@ class MseVAE(VAE):
         z = self.encode(x)
         z_sample = z.sample()
 
-        x_hat = self.decode(z_sample)
+        x_hat, _ = self.decode(z_sample)
 
         return x_hat, z, z_sample
 
     def loss(
-        self, x: torch.Tensor, x_hat: torch.Tensor, z: IndependentNormal
+        self,
+        x: Tensor,
+        x_hat: Tensor,
+        z: IndependentNormal,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
-            x (torch.Tensor): Input tensor in original dimensions.
-            x_hat (torch.Tensor): Reconstructed input tensor.
+            x (torch.Tensor): Input timeseries tensor in original dimensions.
+            s (torch.Tensor): Input static tensor.
+            x_hat (torch.Tensor): Reconstructed timeseries input tensor.
+            s_hat (torch.Tensor): Reconstructed static input tensor (if exists).
             z (IndependentNormal): Latent distribution
 
         Returns:
@@ -225,7 +256,7 @@ class ProbVAE(VAE):
         self.decoder_mean = nn.Linear(base.decoder_out_dim, base.input_channels)
         self.decoder_log_var = nn.Linear(base.decoder_out_dim, base.input_channels)
 
-    def encode(self, x: Tensor) -> IndependentNormal:
+    def encode(self, x: Tensor, *_, **__) -> IndependentNormal:
         """Encode the input values
 
         Returns:
@@ -235,27 +266,34 @@ class ProbVAE(VAE):
         h = self.base.encode(x)
         return self._model_latent_distribution(h)
 
-    def decode(self, z: Tensor) -> IndependentNormal:
+    def decode(self, z: Tensor, *_, **__) -> IndependentNormal:
         """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
 
         Returns:
-            IndependentNormal: Reconstruction space distribution
+            IndependentNormal: reconstruction space distribution
         """
 
-        h = self.base.decode(z)
-        return self._model_decoder_distribution(h)
+        h, _ = self.base.decode(z)
+        return self._model_decoder_distribution(
+            h,
+            self.decoder_mean,
+            self.decoder_log_var,
+            [self.base.input_length, self.base.input_channels],
+        )
 
-    def _model_decoder_distribution(self, h: Tensor) -> IndependentNormal:
+    def _model_decoder_distribution(
+        self, h: Tensor, mean_proj: nn.Module, log_var_proj: nn.Module, dims: list[int]
+    ) -> IndependentNormal:
         """Models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution from the decoder output
 
         Args:
-            h (torch.Tensor): Decoder output
+            h (torch.Tensor): decoder output
 
         Returns:
             IndependentNormal: Distribution
         """
 
-        mean, log_var = self.decoder_mean(h), self.decoder_log_var(h)
+        mean, log_var = mean_proj(h), log_var_proj(h)
 
         # Soft Upper and lower bound for log_var (to prevent just learning arbitrary high variance and getting stuck at 0/+inf)
         # TODO: Make upper bound a hyperparameter
@@ -263,11 +301,13 @@ class ProbVAE(VAE):
         # log_var = torch.clamp(log_var, min=-1e2, max=1e2)
 
         return IndependentNormal(
-            mean.view(-1, self.base.input_length, self.base.input_channels),
-            log_var.view(-1, self.base.input_length, self.base.input_channels),
+            mean.view(-1, *dims),
+            log_var.view(-1, *dims),
         )
 
-    def forward(self, x: Tensor) -> tuple[IndependentNormal, IndependentNormal, Tensor]:
+    def forward(
+        self, x: Tensor, *_, **__
+    ) -> tuple[IndependentNormal, IndependentNormal, Tensor]:
         """Forward pass through the VAE (For training)
 
         Returns:
@@ -285,16 +325,13 @@ class ProbVAE(VAE):
         return x_hat, z, z_sample
 
     def loss(
-        self,
-        x: torch.Tensor,
-        x_hat: IndependentNormal,
-        z: IndependentNormal,
+        self, x: Tensor, x_hat: IndependentNormal, z: IndependentNormal, *_, **__
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
-            x (torch.Tensor): Input tensor in original dimensions.
-            x_hat (IndependentNormal): Distribution modeling the reconstruction space given the latent sample
+            x (torch.Tensor): Timeseries input tensor in original dimensions.
+            x_hat (IndependentNormal): Distribution modeling the timeseries reconstruction space given the latent sample
             z (IndependentNormal): Distribution modeling the latent space given the input
 
         Returns:
@@ -311,3 +348,190 @@ class ProbVAE(VAE):
         kl_div = z.kl_div().mean()
 
         return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
+
+
+class MultimodalProbVAE(ProbVAE):
+    """Wrapper class to build VAE with log probability as reconstruction error and multimodal input from any EncoderDecoder model"""
+
+    def __init__(
+        self,
+        base: EncoderDecoder,
+        kl_weight: float,
+        device: str = "cpu",
+    ) -> None:
+        super(MultimodalProbVAE, self).__init__(base, kl_weight, device)
+
+        # if base.decoder_out_dim_static:
+        self.decoder_mean_static = nn.Linear(
+            base.decoder_out_dim_static, base.input_channels_static
+        )
+        self.decoder_log_var_static = nn.Linear(
+            base.decoder_out_dim_static, base.input_channels_static
+        )
+
+    def encode(self, x: Tensor, s: Tensor) -> IndependentNormal:
+        """Encode the input values
+
+        Returns:
+            IndependentNormal: Latent distribution
+        """
+
+        h = self.base.encode(x, s)
+        return self._model_latent_distribution(h)
+
+    def decode(self, z: Tensor) -> IndependentNormal:
+        """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
+
+        Returns:
+            IndependentNormal: Timeseries reconstruction space distribution
+            IndependentNormal: Static reconstruction space distribution (if exists)
+        """
+
+        hx, hs = self.base.decode(z)
+
+        return self._model_decoder_distribution(
+            hx,
+            self.decoder_mean,
+            self.decoder_log_var,
+            [self.base.input_length, self.base.input_channels],
+        )
+        # ), self._model_decoder_distribution(
+        #     hs,
+        #     self.decoder_mean_static,
+        #     self.decoder_log_var_static,
+        #     [self.base.input_channels_static],
+        # ) if hs is not None else None
+
+    def forward(
+        self, x: Tensor, s: Tensor
+    ) -> tuple[IndependentNormal, IndependentNormal, Tensor]:
+        """Forward pass through the VAE (For training)
+
+        Returns:
+            Tuple[IndependentNormal, IndependentNormal, torch.Tensor]: A tuple containing:
+                - Distribution modeling the timeseries reconstruction space given the latent representation
+                - Distribution modeling the static reconstruction space given the latent representation
+                - Distribution modeling the latent space given the input
+                - Sampled latent space tensor.
+        """
+
+        z = self.encode(x, s)
+        z_sample = z.sample()
+
+        x_hat = self.decode(z_sample)
+
+        return x_hat, z, z_sample
+
+    def loss(
+        self,
+        x: Tensor,
+        x_hat: IndependentNormal,
+        z: IndependentNormal,
+        s: Tensor,
+        s_hat: IndependentNormal | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Calculate the ELBO loss for the VAE.
+
+        Args:
+            x (torch.Tensor): Timeseries input tensor in original dimensions.
+            x_hat (IndependentNormal): Distribution modeling the timeseries reconstruction space given the latent sample
+            z (IndependentNormal): Distribution modeling the latent space given the input
+            s (torch.Tensor): Static input tensor in original dimensions.
+            s_hat (IndependentNormal): Distribution modeling the static reconstruction space given the latent sample
+
+        Returns:
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+                - Total ELBO loss tensor.
+                - Reconstruction loss tensor.
+                - KL divergence loss tensor.
+        """
+
+        # Reconstruction loss
+        x_log_lh_loss = -torch.mean(x_hat.log_prob(x))
+        s_log_lh_loss = -torch.mean(s_hat.log_prob(s)) if s_hat is not None else 0
+        log_lh_loss = x_log_lh_loss + s_log_lh_loss
+
+        # KL divergence loss
+        kl_div = z.kl_div().mean()
+
+        return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
+
+
+class ConditionalProbVae(MultimodalProbVAE):
+    """Uses static data added to the timeseries data as conditional to model latent space"""
+
+    def __init__(
+        self,
+        base: EncoderDecoder,
+        kl_weight: float,
+        device: str = "cpu",
+    ) -> None:
+        super(MultimodalProbVAE, self).__init__(base, kl_weight, device)
+
+    def encode(self, x: Tensor, s: Tensor) -> IndependentNormal:
+        """Encode the input values
+
+        Returns:
+            IndependentNormal: Latent distribution
+        """
+
+        c = self.base.embedd_cond(s)
+        h = self.base.encode(x, s, c)
+        return self._model_latent_distribution(h)
+
+    def decode(self, z: Tensor) -> IndependentNormal:
+        hx, hs = self.base.decode(z)
+
+        return self._model_decoder_distribution(
+            hx,
+            self.decoder_mean,
+            self.decoder_log_var,
+            [self.base.input_length, self.base.input_channels],
+        )
+        # ), self._model_decoder_distribution(
+        #     hs,
+        #     self.decoder_mean_static,
+        #     self.decoder_log_var_static,
+        #     [self.base.input_channels_static],
+        # ) if hs is not None else None
+
+    def forward(
+        self, x: Tensor, s: Tensor
+    ) -> tuple[IndependentNormal, IndependentNormal, Tensor]:
+        """Forward pass through the VAE (For training)
+
+        Returns:
+            Tuple[IndependentNormal, IndependentNormal, torch.Tensor]: A tuple containing:
+                - Distribution modeling the timeseries reconstruction space given the latent representation
+                - Distribution modeling the static reconstruction space given the latent representation
+                - Distribution modeling the latent space given the input
+                - Sampled latent space tensor.
+        """
+
+        c = self.base.embedd_cond(s)
+
+        h = self.base.encode(x, s, c)
+        z = self._model_latent_distribution(h)
+
+        z_sample = z.sample()
+
+        hx, hs = self.base.decode(z_sample, c)
+
+        x_hat = self._model_decoder_distribution(
+            hx,
+            self.decoder_mean,
+            self.decoder_log_var,
+            [self.base.input_length, self.base.input_channels],
+        )
+        # s_hat = (
+        #     self._model_decoder_distribution(
+        #         hs,
+        #         self.decoder_mean_static,
+        #         self.decoder_log_var_static,
+        #         [self.base.input_channels_static],
+        #     )
+        #     if hs is not None
+        #     else None,
+        # )
+
+        return x_hat, z, z_sample

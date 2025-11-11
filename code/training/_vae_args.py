@@ -57,6 +57,16 @@ def default(parser: ArgumentParser):
     parser.add_argument(
         "--batch-size", type=int, default=300, help="Batch size for training"
     )
+    parser.add_argument(
+        "--conditional",
+        action="store_true",
+        help="Use Conditional VAE architecture",
+    )
+    parser.add_argument(
+        "--no-static",
+        action="store_true",
+        help="Don't use static data when training the VAE",
+    )
 
 
 def hyperparameters(parser: ArgumentParser):
@@ -159,6 +169,15 @@ def model_specific(parser: ArgumentParser):
     )
     parser.add_argument(
         "--num-layers", type=int, default=3, help="[RNN] Number of layers to use"
+    )
+
+    # Multimodal LSTM Specific
+    parser.add_argument(
+        "--static-layers",
+        type=int,
+        nargs="+",
+        default=[250],
+        help="[Multimodal LSTM] Dimensions of the hidden layers for processing the static data",
     )
 
     # Hybrid RNN Specific

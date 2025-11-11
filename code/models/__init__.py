@@ -5,6 +5,8 @@ Implementations of the different model architectures
 from .ratschlab_dpsom import RatschlabDPSOM
 from .ratschlab_tdpsom import RatschlabTDPSOM
 from .vae import (
+    ConditionalProbVae,
+    MultimodalProbVAE,
     ProbVAE,
     MseVAE,
 )
@@ -13,6 +15,7 @@ from .dpsom import DPSOM
 from .encoder_decoder import (
     FCNNEncoderDecoder,
     RnnEncoderDecoder,
+    MultimodalLstmEncoderDecoder,
     HybridRnnEncoderDecoder,
     EncoderDecoder,
 )
@@ -23,10 +26,12 @@ __all__ = [
     "IndependentNormal",
     "RatschlabDPSOM",
     "RatschlabTDPSOM",
+    "MultimodalProbVAE",
     "ProbVAE",
     "MseVAE",
     "FCNNEncoderDecoder",
     "RnnEncoderDecoder",
+    "MultimodalLstmEncoderDecoder",
     "HybridRnnEncoderDecoder",
     "EncoderDecoder",
     "SOM",

@@ -1,6 +1,6 @@
 import json
 import math
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -22,7 +22,16 @@ from .util import (
     torch_deterministic,
     print_losses,
 )
-from ..models import ProbVAE, EncoderDecoder, FCNNEncoderDecoder, RnnEncoderDecoder
+from ..models import (
+    ProbVAE,
+    ConditionalProbVae,
+    MultimodalProbVAE,
+    EncoderDecoder,
+    FCNNEncoderDecoder,
+    RnnEncoderDecoder,
+    MultimodalLstmEncoderDecoder,
+    HybridRnnEncoderDecoder,
+)
 from ..const import MODEL_DIR, LOG_DIR
 
 from . import _vae_args as cli_args
@@ -47,6 +56,8 @@ class VaeTrainingConfig(TrainingConfig):
 
     max_gradient: float | None = None
     norm: Literal["batch", "layer"] | None = None
+    conditional: bool = False
+    use_static: bool = True
 
 
 class LinearKLScheduler:
@@ -77,6 +88,74 @@ class LinearKLScheduler:
         return min(kl_weight + self.m, self.max)
 
 
+def get_type_specific_args(args: Namespace) -> dict[str, Any]:
+    """Fetch encoder/decoder specific parameters from cli arguments"""
+
+    if args.type == FCNNEncoderDecoder.__name__:
+        return {"layer_dims": args.layer_dims}
+    if args.type == RnnEncoderDecoder.__name__:
+        return {
+            "rnn_type": args.rnn_type,
+            "hidden_dim": args.hidden_dim,
+            "num_layers": args.num_layers,
+            "skip_con": args.skip_connections,
+        }
+    if args.type == MultimodalLstmEncoderDecoder.__name__:
+        return {
+            "hidden_dim": args.hidden_dim,
+            "num_layers": args.num_layers,
+            "static_layers": args.static_layers,
+            "skip_con": args.skip_connections,
+        }
+    if args.type == HybridRnnEncoderDecoder.__name__:
+        return {
+            "rnn_type": args.rnn_type,
+            "hidden_dim": args.hidden_dim,
+            "proj_dims": args.proj_dims,
+            "skip_con": args.skip_connections,
+        }
+
+    raise ValueError(f"Unknown EncoderDecoder: {args.type}")
+
+
+def _run_vae_step(
+    model: ProbVAE,
+    x: torch.Tensor,
+    s: torch.Tensor,
+    epoch: int,
+    i_batch: int,
+    n_batches: int,
+    debug: bool,
+    stage_name: tuple[str, str],
+    writer: SummaryWriter | None = None,
+):
+    x_hat, z_dist, z = model.forward(x, s)
+
+    if writer:
+        writer.add_scalar(
+            f"{stage_name[0]} (Values)/X Std",
+            torch.exp(0.5 * x_hat.log_var).mean(),
+            ((epoch - 1) * n_batches) + i_batch,
+        )
+        writer.add_scalar(
+            f"{stage_name[0]} (Values)/Z Std",
+            torch.exp(0.5 * z_dist.log_var).mean(),
+            (epoch - 1) * n_batches + i_batch,
+        )
+
+    if (
+        has_invalid_values(
+            x, x_hat.mean, x_hat.log_var, s, z, z_dist.mean, z_dist.log_var
+        )
+        or debug
+    ):
+        print_invalid_values(x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var)
+        print_invalid_values(s=s)
+        print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
+
+    return model.loss(x, x_hat, z_dist, s)
+
+
 def train_vae(
     conf: VaeTrainingConfig,
     train_loader: DataLoader,
@@ -94,23 +173,32 @@ def train_vae(
 
     # Initialize Model if not provided
     if model is None:
-        data_shape = train_loader.dataset[0][0].shape
+        x_data_shape = train_loader.dataset[0][0].shape
+        s_data_shape = train_loader.dataset[0][1].shape
 
         encoder_decoder = EncoderDecoder.build(
             conf.encoder_decoder_type,
-            input_length=data_shape[0],
-            input_channels=data_shape[1],
+            input_length=x_data_shape[0],
+            input_channels=x_data_shape[1],
+            input_channels_static=s_data_shape[0] if conf.use_static else 0,
             latent_dim=conf.latent_dim,
             dropout=conf.dropout,
             norm=conf.norm,
             **conf.type_specific,
         )
 
-        model = ProbVAE(
-            encoder_decoder,
-            kl_weight=conf.kl_weight,
-            device=device,
-        ).to(device)
+        if conf.use_static:
+            model = (ConditionalProbVae if conf.conditional else MultimodalProbVAE)(
+                encoder_decoder,
+                kl_weight=conf.kl_weight,
+                device=device,
+            ).to(device)
+        else:
+            model = ProbVAE(
+                encoder_decoder,
+                kl_weight=conf.kl_weight,
+                device=device,
+            ).to(device)
 
     # Initialize Optimizers
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.learning_rate)
@@ -136,34 +224,13 @@ def train_vae(
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
 
-        for i, (batch, _, _) in enumerate(pbar):
-            x = batch.to(device)
+        for i, (x, s, _) in enumerate(pbar):
+            x = x.to(device)
+            s = s.to(device)
 
-            x_hat, z_dist, z = model.forward(x)
-
-            writer.add_scalar(
-                f"{stage_name[0]} (Values)/X Std",
-                torch.exp(0.5 * x_hat.log_var).mean(),
-                ((epoch - 1) * len(train_loader)) + i,
+            losses = _run_vae_step(
+                model, x, s, epoch, i, len(train_loader), debug, stage_name, writer
             )
-            writer.add_scalar(
-                f"{stage_name[0]} (Values)/Z Std",
-                torch.exp(0.5 * z_dist.log_var).mean(),
-                (epoch - 1) * len(train_loader) + i,
-            )
-
-            if (
-                has_invalid_values(
-                    x, x_hat.mean, x_hat.log_var, z, z_dist.mean, z_dist.log_var
-                )
-                or debug
-            ):
-                print_invalid_values(
-                    x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var
-                )
-                print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
-
-            losses = model.loss(x, x_hat, z_dist)
             loss = losses[0]  # Total Loss
 
             if debug:
@@ -212,19 +279,20 @@ def train_vae(
         loss_sums = [0.0 for _ in loss_titles]
 
         with torch.no_grad():
-            for i, (batch, _, _) in enumerate(val_loader):
-                x = batch.to(device)
-                x_hat, z_dist, z = model.forward(x)
+            for i, (x, s, _) in enumerate(val_loader):
+                x = x.to(device)
+                s = s.to(device)
 
-                if debug:
-                    print_invalid_values(
-                        x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var
-                    )
-                    print_invalid_values(
-                        z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var
-                    )
-
-                losses = model.loss(x, x_hat, z_dist)
+                losses = _run_vae_step(
+                    model,
+                    x,
+                    s,
+                    epoch,
+                    i,
+                    len(val_loader),
+                    debug,
+                    stage_name,
+                )
                 loss = losses[0]  # Total Loss
 
                 if debug:
@@ -317,6 +385,8 @@ def main():
         conf = VaeTrainingConfig.load(args.from_config)
     else:
         conf = VaeTrainingConfig(
+            conditional=args.conditional,
+            use_static=not args.no_static,
             max_gradient=args.max_gradient,
             norm=args.norm,
             random_seed=args.seed,
@@ -333,21 +403,7 @@ def main():
             kl_anneal_warmup=args.kl_anneal_warmup,
             dropout=args.dropout,
             encoder_decoder_type=args.type,
-            type_specific={"layer_dims": args.layer_dims}
-            if args.type == FCNNEncoderDecoder.__name__
-            else {
-                "rnn_type": args.rnn_type,
-                "hidden_dim": args.hidden_dim,
-                "num_layers": args.num_layers,
-                "skip_con": args.skip_connections,
-            }
-            if args.type == RnnEncoderDecoder.__name__
-            else {
-                "rnn_type": args.rnn_type,
-                "hidden_dim": args.hidden_dim,
-                "proj_dims": args.proj_dims,
-                "skip_con": args.skip_connections,
-            },
+            type_specific=get_type_specific_args(args),
         )
 
     print("Training Configuration:")
@@ -423,6 +479,8 @@ def tune():
     # Setup Parameter Tuning
     def tuner(trial: Trial, model_dir: Path, log_dir: Path):
         conf = VaeTrainingConfig(
+            conditional=args.conditional,
+            use_static=not args.no_static,
             max_gradient=trial.suggest_float("max_gradient", 0.5, 1.5),
             latent_dim=trial.suggest_categorical("latent_dim", [30, 50, 100]),
             learning_rate=trial.suggest_float("learning_rate", 1e-4, 1e-3),
@@ -438,21 +496,7 @@ def tune():
             train_split=args.train_split,
             random_seed=args.seed,
             encoder_decoder_type=args.type,
-            type_specific={"layer_dims": args.layer_dims}
-            if args.type == FCNNEncoderDecoder.__name__
-            else {
-                "rnn_type": args.rnn_type,
-                "hidden_dim": args.hidden_dim,
-                "num_layers": args.num_layers,
-                "skip_con": args.skip_connections,
-            }
-            if args.type == RnnEncoderDecoder.__name__
-            else {
-                "rnn_type": args.rnn_type,
-                "hidden_dim": args.hidden_dim,
-                "proj_dims": args.proj_dims,
-                "skip_con": args.skip_connections,
-            },
+            type_specific=get_type_specific_args(args),
         )
 
         id = trial.number

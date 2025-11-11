@@ -35,6 +35,12 @@ class IndependentNormal:
 
         return (0.5 * self._log_var).exp()
 
+    @property
+    def shape(self) -> torch.Size:
+        """Shape of the distribution Tensor"""
+
+        return self.mean.shape
+
     def sample(self) -> torch.Tensor:
         """Sample from distribution with support for backpropagation"""
 
