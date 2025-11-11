@@ -1,5 +1,6 @@
 import numpy as np
 from itertools import product
+from sklearn import metrics
 
 
 def som_morans_i_weights(som: np.ndarray) -> np.ndarray:
@@ -62,3 +63,35 @@ def morans_i(labels: np.ndarray, weights: np.ndarray) -> float:
     morans_i = n / w * numerator / denominator
 
     return float(morans_i)
+
+
+def som_ari(centroids: np.ndarray, som_labels: np.ndarray, labels: np.ndarray) -> float:
+    """Calculate rand index adjusted for chance of centroids based on SOM cluster labels and ground truth labels
+
+    Args:
+        centroids (ndarray[N, 2]): List of vectors clustered with the SOM each entry contains the row and column of the controid it was assigned to.
+        som_labels (ndarray[N]): SOM cluster labels for each data point
+        labels (ndarray[N]): Ground truth labels for each data point
+
+    Returns:
+        float: ARI of the clustering
+    """
+
+    pred_labels = som_labels[centroids[:, 0], centroids[:, 1]]
+    return float(metrics.adjusted_rand_score(labels, pred_labels))
+
+
+def som_nmi(centroids: np.ndarray, som_labels: np.ndarray, labels: np.ndarray) -> float:
+    """Calculate normalized mutual information of centroids based on SOM cluster labels and ground truth labels
+
+    Args:
+        centroids (ndarray[N, 2]): List of vectors clustered with the SOM each entry contains the row and column of the controid it was assigned to.
+        som_labels (ndarray[N]): SOM cluster labels for each data point
+        labels (ndarray[N]): Ground truth labels for each data point
+
+    Returns:
+        float: ARI of the clustering
+    """
+
+    pred_labels = som_labels[centroids[:, 0], centroids[:, 1]]
+    return float(metrics.normalized_mutual_info_score(labels, pred_labels))

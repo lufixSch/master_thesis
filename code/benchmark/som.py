@@ -17,7 +17,7 @@ from ..plot import (
     savefig,
 )
 from .util import savemetrics
-from .clustering import morans_i, som_morans_i_weights
+from .clustering import morans_i, som_ari, som_morans_i_weights, som_nmi
 
 BATCH_SIZE = 100
 """Batch size for centroid calculation to reduce memory footprint"""
@@ -28,6 +28,8 @@ def som_labels(
     labels: np.ndarray,
     dim: tuple[int, int],
     mean: bool = True,
+    normalize: bool = False,
+    scale: bool = True,
 ):
     """Calculates SOM cluster labels"""
 
@@ -42,7 +44,19 @@ def som_labels(
     if mean:
         grid = np.divide(grid, cnt)
 
+    if normalize:
+        min = grid.min()
+        max = grid.max()
+        grid = (grid - min) / (max - min)
+
+    if scale:
+        grid = grid * labels.max()
+
     return grid
+
+
+def som_centroid_labels(centroids: np.ndarray, som_labels: np.ndarray):
+    return som_labels[centroids[:, 0], centroids[:, 1]]
 
 
 def som_morans_i(
@@ -64,18 +78,27 @@ def display_som_clustering(
     title: str,
     centroids: np.ndarray,
     labels: np.ndarray,
+    val_centroids: np.ndarray,
+    val_labels: np.ndarray,
     som_dim: tuple[int, int],
     som_embeddings: np.ndarray,
     save_dir: Path,
 ):
-    morans_i = som_morans_i(centroids, labels, dim=som_dim, som=som_embeddings)
-    print(f"Average {title}: {labels.mean()}, Morans I: {morans_i}")
+    som_label = np.round(
+        som_labels(centroids, labels, som_dim, normalize=True, scale=True)
+    )
 
-    labeled_som(centroids, labels, dim=som_dim, title=title)
+    morans_weights = som_morans_i_weights(som_embeddings)
+    midx = morans_i(som_label.flatten(), morans_weights)
+    ari = som_ari(val_centroids, som_label, val_labels)
+    nmi = som_nmi(val_centroids, som_label, val_labels)
+    print(f"Average {title}: {labels.mean()}, Morans I: {midx}, ARI: {ari}, NMI: {nmi}")
+
+    labeled_som(centroids, labels, dim=som_dim, title=title, normalize=True, scale=True)
     savefig(save_dir / f"{name}.pdf")
     plt.clf()
 
-    return morans_i
+    return {"morans_i": midx, "ari": ari, "nmi": nmi}
 
 
 def display_som(
@@ -118,7 +141,7 @@ def display_som(
     # SOM Clustering
     patients = [np.random.randint(0, val_input.shape[0]) for _ in range(5)]
 
-    morans_i = {}
+    clustering_stats = {}
 
     for i, look_ahead in enumerate([0, 6, 12, 24]):
         name_postfix = f"_{look_ahead}" if look_ahead > 0 else ""
@@ -126,11 +149,14 @@ def display_som(
 
         mortality_name = "mortality_rate" + name_postfix
         mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, i]
-        morans_i[mortality_name] = display_som_clustering(
+        val_mortality_rate = val_labels.flatten(0, 1).cpu().numpy()[:, i]
+        clustering_stats[mortality_name] = display_som_clustering(
             mortality_name,
             "Mortality" + title_postfix,
             train_centroids,
             mortality_rate,
+            val_centroids.reshape(-1, val_centroids.shape[-1]),
+            val_mortality_rate,
             som.dim,
             som_embeddings,
             save_dir,
@@ -138,11 +164,14 @@ def display_som(
 
         risk_name = "risk" + name_postfix
         risk = train_labels.flatten(0, 1).cpu().numpy()[:, i + 4]
-        morans_i[risk_name] = display_som_clustering(
+        val_risk = val_labels.flatten(0, 1).cpu().numpy()[:, i + 4]
+        clustering_stats[risk_name] = display_som_clustering(
             risk_name,
             "Risk" + title_postfix,
             train_centroids,
             risk,
+            val_centroids.reshape(-1, val_centroids.shape[-1]),
+            val_risk,
             som.dim,
             som_embeddings,
             save_dir,
@@ -159,10 +188,7 @@ def display_som(
         savefig(save_dir / f"{mortality_name}_trajectory.pdf")
         plt.clf()
 
-    savemetrics(
-        save_dir / "som_clustering.json",
-        {"morans_i": morans_i},
-    )
+    savemetrics(save_dir / "som_clustering.json", clustering_stats)
 
 
 def main():
