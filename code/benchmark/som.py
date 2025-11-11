@@ -45,12 +45,12 @@ def som_labels(
         grid = np.divide(grid, cnt)
 
     if normalize:
-        min = grid.min()
-        max = grid.max()
+        min = np.nanmin(grid)
+        max = np.nanmax(grid)
         grid = (grid - min) / (max - min)
 
     if scale:
-        grid = grid * labels.max()
+        grid = grid * np.nanmax(labels)
 
     return grid
 
@@ -94,7 +94,7 @@ def display_som_clustering(
     nmi = som_nmi(val_centroids, som_label, val_labels)
     print(f"Average {title}: {labels.mean()}, Morans I: {midx}, ARI: {ari}, NMI: {nmi}")
 
-    labeled_som(centroids, labels, dim=som_dim, title=title, normalize=True, scale=True)
+    labeled_som(centroids, labels, dim=som_dim, title=title, normalize=False, scale=False)
     savefig(save_dir / f"{name}.pdf")
     plt.clf()
 
@@ -106,8 +106,10 @@ def display_som(
     vae: ProbVAE,
     som: SOM,
     train_input: torch.Tensor,
+    train_input_static: torch.Tensor,
     train_labels: torch.Tensor,
     val_input: torch.Tensor,
+    val_input_static: torch.Tensor,
     val_labels: torch.Tensor,
 ):
     """Display different SOM metrics"""
@@ -115,8 +117,9 @@ def display_som(
     # Pass Training data through SOM
     train_centroids = np.array([])
     for i in range(0, train_input.shape[0], BATCH_SIZE):
-        batch = train_input[i : i + BATCH_SIZE]
-        z, _ = vae.encode(batch)
+        x_batch = train_input[i : i + BATCH_SIZE]
+        s_batch = train_input_static[i : i + BATCH_SIZE]
+        z = vae.encode(x_batch, s_batch).mean
         batch_rows, batch_cols = som(z)
         batch_centroids = np.stack(
             [batch_rows.flatten().cpu(), batch_cols.flatten().cpu()], axis=1
@@ -128,7 +131,7 @@ def display_som(
         )
 
     # Pass Validation data through SOM
-    z, _ = vae.encode(val_input)
+    z = vae.encode(val_input, val_input_static).mean
     val_rows, val_cols = som(z)
     val_centroids = torch.stack([val_rows, val_cols], dim=2).cpu().numpy()
 
@@ -255,9 +258,11 @@ def main():
     val_subset = val_subset.indices
 
     train_input = data._timeseries[train_subset].to(args.device)
+    train_input_static = data._static[train_subset].to(args.device)
     train_labels = data._labels[train_subset].to(args.device)
 
     val_input = data._timeseries[val_subset].to(args.device)
+    val_input_static = data._static[val_subset].to(args.device)
     val_labels = data._labels[val_subset].to(args.device)
 
     print("Loading Model...")
@@ -275,7 +280,15 @@ def main():
 
     with torch.no_grad():
         display_som(
-            save_dir, vae, model, train_input, train_labels, val_input, val_labels
+            save_dir,
+            vae,
+            model,
+            train_input,
+            train_input_static,
+            train_labels,
+            val_input,
+            val_input_static,
+            val_labels,
         )
 
 

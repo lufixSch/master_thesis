@@ -78,6 +78,10 @@ def som_ari(centroids: np.ndarray, som_labels: np.ndarray, labels: np.ndarray) -
     """
 
     pred_labels = som_labels[centroids[:, 0], centroids[:, 1]]
+    labels_nan = np.isnan(pred_labels)
+    pred_labels = pred_labels[~labels_nan]
+    labels = labels[~labels_nan]
+
     return float(metrics.adjusted_rand_score(labels, pred_labels))
 
 
@@ -94,4 +98,8 @@ def som_nmi(centroids: np.ndarray, som_labels: np.ndarray, labels: np.ndarray) -
     """
 
     pred_labels = som_labels[centroids[:, 0], centroids[:, 1]]
+    labels_nan = np.isnan(pred_labels)
+    pred_labels = pred_labels[~labels_nan]
+    labels = labels[~labels_nan]
+
     return float(metrics.normalized_mutual_info_score(labels, pred_labels))

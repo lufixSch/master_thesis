@@ -36,12 +36,12 @@ def labeled_som(
         grid = np.divide(grid, cnt)
 
     if normalize:
-        min = grid.min()
-        max = grid.max()
+        min = np.nanmin(grid)
+        max = np.nanmax(grid)
         grid = (grid - min) / (max - min)
 
     if scale:
-        grid = grid * labels.max()
+        grid = grid * np.nanmax(labels)
 
     plt.imshow(
         grid,

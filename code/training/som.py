@@ -75,17 +75,18 @@ def train_som(
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
 
-        for batch, _, _ in pbar:
-            x = batch.to(device)
+        for x, s, _ in pbar:
+            x = x.to(device)
+            s = s.to(device)
 
             # Get latent representation from VAE
             with torch.no_grad():
-                z_mean, z_logvar = vae.encode(x)
+                z_dist = vae.encode(x, s)
 
                 if conf.sample_z:
-                    z = vae.sample(z_mean, z_logvar)
+                    z = z_dist.sample()
                 else:
-                    z = z_mean
+                    z = z_dist.mean
 
             # Calculate loss
             losses = som.loss(z)
@@ -129,16 +130,17 @@ def train_som(
         loss_sums = [0.0 for _ in loss_titles]
 
         with torch.no_grad():
-            for batch, _, _ in val_loader:
-                x = batch.to(device)
+            for x, s, _ in val_loader:
+                x = x.to(device)
+                s = s.to(device)
 
                 # Get latent representation from VAE
-                z_mean, z_logvar = vae.encode(x)
+                z_dist = vae.encode(x, s)
 
                 if conf.sample_z:
-                    z = vae.sample(z_mean, z_logvar)
+                    z = z_dist.sample()
                 else:
-                    z = z_mean
+                    z = z_dist.mean
 
                 # Calculate loss
                 losses = som.loss(z)
@@ -254,10 +256,11 @@ def main():
 
     # Load VAE and freeze weights
     vae, _ = ProbVAE.load(args.vae, args.device)
+    vae.save(model_dir / "vae.pth")
+
     for param in vae.parameters():
         param.requires_grad = False
 
-    vae.save(model_dir / "vae.pth")
 
     print(f"Starting Training on device: {args.device}")
     train_som(
