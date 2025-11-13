@@ -8,6 +8,7 @@ import sys
 import torch
 
 from ..const import DATA_DIR, MODEL_DIR
+from ..models import SOMKernel, GaussianKernel
 
 
 def default(parser: ArgumentParser):
@@ -92,4 +93,36 @@ def hyperparameters(parser: ArgumentParser):
         "--sample-z",
         action="store_true",
         help="Whether to sample from the latent space or use the latent mean as input for the SOM",
+    )
+
+
+def kernel(parser: ArgumentParser):
+    """Kernel arguments"""
+
+    parser.add_argument(
+        "--kernel",
+        choices=SOMKernel.subclass_names(),
+        default=GaussianKernel.__name__,
+        help="Type of kernel to use",
+    )
+
+    parser.add_argument(
+        "--kernel-weight",
+        type=float,
+        default=0.25,
+        help="[Plus] Weight applied to direct neighbours",
+    )
+
+    parser.add_argument(
+        "--kernel-sigma",
+        type=float,
+        default=1.0,
+        help="[Gaussian] Initial sigma of the gaussian distribution",
+    )
+
+    parser.add_argument(
+        "--kernel-decay",
+        type=float,
+        default=100,
+        help="[Gaussian] Decay factor over epochs where larger means slower decay",
     )

@@ -1,3 +1,5 @@
+from abc import ABC, abstractmethod
+from math import exp, sqrt
 import torch
 import torch.nn as nn
 
@@ -5,30 +7,72 @@ from ..const import EPSILON
 from .base import Model
 
 
-class SOM(Model):
-    """Classic SOM Model"""
+class SOMKernel(ABC):
+    """Base class for a reusable structure to calculate SOM kernels"""
 
-    def __init__(
-        self, dim: tuple[int, int], feature_dim: int, device: str = "cpu"
-    ) -> None:
-        """
-        Args:
-            dim (tuple[int, int]): The dimensionality of the SOM (H, W)
-            feature_dim (int): Feature dimensionality (D)
-            device (str): The device the model is running on.
-        """
+    _kernel: torch.Tensor
 
-        super(SOM, self).__init__()
-
+    def __init__(self, dim: tuple[int, int], **_) -> None:
         self.dim = dim
-        self.feature_dim = feature_dim
-        self.device = device
+        self.compute(0)
 
-        #### Initialize the SOM embeddings
-        self.embeddings = nn.Parameter(torch.Tensor(dim[0], dim[1], feature_dim))
-        nn.init.trunc_normal_(self.embeddings, std=0.05)
+    def get(self) -> torch.Tensor:
+        """Returns the current kernel"""
 
-        #### Precalculate neighbourhood
+        return self._kernel
+
+    def normalize(self, kernel: torch.Tensor) -> torch.Tensor:
+        """Normalize so that the sum over all weights per kernel is 1 by average to make kernels comparable.
+
+        Then scales by 100 to prevent very small loss values.
+
+        NOTE: Normalization needs to be applied by each implementation manually during kernel calculation
+        """
+
+        scale = kernel.sum(dim=1).mean()
+        return kernel * 100 / scale
+
+    @classmethod
+    def subclass_names(cls) -> list[str]:
+        """List of class names of all subclasses of the `SOMKernel` class"""
+
+        return [cl.__name__ for cl in SOMKernel.__subclasses__()]
+
+    @classmethod
+    def build(cls, class_name: str, dim: tuple[int, int], **kwargs) -> "SOMKernel":
+        """Build specific kernel from its type string
+
+        Args:
+            class_name (str): Name of the kernel class to instantiate
+            dim (tuple[int, int]): Dimensionality of the SOM grid
+            **kwargs: Additional parameters for the kernel constructor
+
+        Returns:
+            SOMKernel: Instance of the specified kernel class
+        """
+
+        for cl in SOMKernel.__subclasses__():
+            if cl.__name__ != class_name:
+                continue
+
+            return cl(dim=dim, **kwargs)
+
+        raise ValueError(f"Invalid SOMKernel Class: {class_name}")
+
+    @abstractmethod
+    def compute(self, n: int):
+        """Precompute the Kernel where `n` is usually the current training epoch.
+
+        Is called once during initialization with `n=0`
+        """
+
+
+class PlusKernel(SOMKernel):
+    """Kernel using only the four closest neighbours"""
+
+    def __init__(self, dim: tuple[int, int], weight: float, **_) -> None:
+        self.weight = weight
+
         k = torch.arange(0, dim[0] * dim[1])
 
         # Get the coordinates of the centroids in the SOM grid
@@ -47,10 +91,137 @@ class SOM(Model):
         k2_left = torch.where(k2_not_left, k_2 - 1, torch.full_like(k_2, dim[1] - 1))
 
         # Get the indices of the neighbours
-        self._k_up = (k1_up * dim[1] + k_2).long().to(device)
-        self._k_down = (k1_down * dim[1] + k_2).long().to(device)
-        self._k_right = (k_1 * dim[1] + k2_right).long().to(device)
-        self._k_left = (k_1 * dim[1] + k2_left).long().to(device)
+        k_up = (k1_up * dim[1] + k_2).long()
+        k_down = (k1_down * dim[1] + k_2).long()
+        k_right = (k_1 * dim[1] + k2_right).long()
+        k_left = (k_1 * dim[1] + k2_left).long()
+
+        # Create the kernel matrix with 1.0 for neighbors and 0.0 elsewhere
+        kernel = torch.zeros((dim[0] * dim[1], dim[0] * dim[1]))
+        kernel[k, k_up] = weight
+        kernel[k, k_down] = weight
+        kernel[k, k_right] = weight
+        kernel[k, k_left] = weight
+        kernel[k, k] = 1.0
+
+        self._kernel = self.normalize(kernel)
+        super().__init__(dim, **_)
+
+    def compute(self, n: int):
+        # PlusKernel doesn't change
+        pass
+
+
+class SquareKernel(SOMKernel):
+    """Kernel using the 8 closest neighbours (including diagonals)"""
+
+    def __init__(self, dim: tuple[int, int], weight: float, **_) -> None:
+        self.weight = weight
+
+        k = torch.arange(0, dim[0] * dim[1])
+
+        # Get the coordinates of the centroids in the SOM grid
+        k_1 = k // dim[1]
+        k_2 = k % dim[1]
+
+        # Find neighbour indices in the SOM grid (including diagonals)
+        k1_not_top = k_1 < (dim[0] - 1)
+        k1_not_bottom = k_1 > 0
+        k2_not_right = k_2 < (dim[1] - 1)
+        k2_not_left = k_2 > 0
+
+        # Get the indices of the neighbours (including diagonals)
+        k1_up = torch.where(k1_not_top, k_1 + 1, torch.zeros_like(k_1))
+        k1_down = torch.where(k1_not_bottom, k_1 - 1, torch.full_like(k_1, dim[0] - 1))
+        k2_right = torch.where(k2_not_right, k_2 + 1, torch.zeros_like(k_2))
+        k2_left = torch.where(k2_not_left, k_2 - 1, torch.full_like(k_2, dim[1] - 1))
+
+        # Convert to flat indices
+        k_up = (k1_up * dim[1] + k_2).long()
+        k_down = (k1_down * dim[1] + k_2).long()
+        k_right = (k_1 * dim[1] + k2_right).long()
+        k_left = (k_1 * dim[1] + k2_left).long()
+        k_up_right = (k1_up * dim[1] + k2_right).long()
+        k_up_left = (k1_up * dim[1] + k2_left).long()
+        k_down_right = (k1_down * dim[1] + k2_right).long()
+        k_down_left = (k1_down * dim[1] + k2_left).long()
+
+        # Create the kernel matrix with 1.0 for neighbors and 0.0 elsewhere
+        kernel = torch.zeros((dim[0] * dim[1], dim[0] * dim[1]))
+        kernel[k, k_up] = weight
+        kernel[k, k_down] = weight
+        kernel[k, k_right] = weight
+        kernel[k, k_left] = weight
+
+        # Weight diagonal neighbours less
+        weight = weight / sqrt(2)
+        kernel[k, k_up_right] = weight
+        kernel[k, k_up_left] = weight
+        kernel[k, k_down_right] = weight
+        kernel[k, k_down_left] = weight
+        kernel[k, k] = 1.0
+
+        self._kernel = self.normalize(kernel)
+        super().__init__(dim, **_)
+
+    def compute(self, n: int):
+        # SquareKernel doesn't change
+        pass
+
+
+class GaussianKernel(SOMKernel):
+    """Kernel with gaussian weights based on the euclidean distance (using koordinates) between the centroids"""
+
+    def __init__(self, dim: tuple[int, int], sigma: float, decay: float, **_) -> None:
+        self.sigma = sigma
+        self.decay = decay
+
+        k = torch.arange(0, dim[0] * dim[1])
+
+        # Get the coordinates of the centroids in the SOM grid
+        k_1 = (k // dim[1]).unsqueeze(1)
+        k_2 = (k % dim[1]).unsqueeze(1)
+
+        # Calculate Euclidean distance between all centroids based on their coordinates
+        # Calculate differences with wrap-around using modulo
+        k_1_diff = (k_1 - k_1.T) % dim[0]
+        k_2_diff = (k_2 - k_2.T) % dim[1]
+        k_1_diff = torch.min(k_1_diff, dim[0] - k_1_diff)
+        k_2_diff = torch.min(k_2_diff, dim[1] - k_2_diff)
+
+        self.dist_mat = torch.sqrt(k_1_diff**2 + k_2_diff**2)
+
+        super().__init__(dim)
+
+    def compute(self, n: int):
+        sigma = self.sigma * exp(-n / self.decay)
+        soft_neighbourhood = torch.exp(-self.dist_mat / (2 * sigma**2))
+
+        self._kernel = self.normalize(soft_neighbourhood)
+
+
+class SOM(Model):
+    """Classic SOM Model"""
+
+    def __init__(
+        self, dim: tuple[int, int], feature_dim: int, device: str = "cpu", **_
+    ) -> None:
+        """
+        Args:
+            dim (tuple[int, int]): The dimensionality of the SOM (H, W)
+            feature_dim (int): Feature dimensionality (D)
+            device (str): The device the model is running on.
+        """
+
+        super(SOM, self).__init__()
+
+        self.dim = dim
+        self.feature_dim = feature_dim
+        self.device = device
+
+        #### Initialize the SOM embeddings
+        self.embeddings = nn.Parameter(torch.Tensor(dim[0], dim[1], feature_dim))
+        nn.init.trunc_normal_(self.embeddings, std=0.05)
 
     def dist_vec_flat(self, x: torch.Tensor) -> torch.Tensor:
         """Calculates the distance vector from the input to each SOM centroid
@@ -98,17 +269,19 @@ class SOM(Model):
 
         return k // self.dim[1], k % self.dim[1]
 
-    def loss(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def loss(
+        self, x: torch.Tensor, kernel: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Loss consisting of SOM and commitment loss
 
         Args:
             x (torch.Tensor): Input vector
+            kernel (torch.Tensor): Kernel that weights each centroid depending on which centroid is the BMU [(H * W) x (H * W)]
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - Total loss tensor.
-                - Commitment loss tensor.
                 - SOM loss tensor.
+                - Commitment loss tensor.
         """
 
         # Sample latent embedding
@@ -123,22 +296,9 @@ class SOM(Model):
         commit_loss = dist_min.mean()
 
         # SOM Loss
-        # Average distance between latent embedding and neighbour centroids
-        k_up = self._k_up[k_min]
-        dist_up = dist_flat.gather(2, k_up.unsqueeze(2))
+        som_loss = (kernel[k_min] * dist_flat).mean()
 
-        k_down = self._k_down[k_min]
-        dist_down = dist_flat.gather(2, k_down.unsqueeze(2))
-
-        k_left = self._k_left[k_min]
-        dist_left = dist_flat.gather(2, k_left.unsqueeze(2))
-
-        k_right = self._k_right[k_min]
-        dist_right = dist_flat.gather(2, k_right.unsqueeze(2))
-
-        som_loss = torch.stack([dist_up, dist_down, dist_left, dist_right]).mean()
-
-        return commit_loss + som_loss, commit_loss, som_loss
+        return som_loss, commit_loss
 
     @property
     def hyperparameters(self):
@@ -182,13 +342,13 @@ class PSOM(Model):
         return self.som.feature_dim
 
     def soft_assignment(self, x: torch.Tensor):
-        """Calculate the soft assingments between centroids and a
+        """Calculate the soft assingments between a given input and each centroids
 
         Args:
             x (torch.Tensor): Input Tensor [B x T x D].
 
         Returns:
-            torch.Tensor: Target distribution [B x T x (H * W)].
+            torch.Tensor: Soft assignment [B x T x (H * W)].
         """
 
         dist_flat = self.dist_flat(x)

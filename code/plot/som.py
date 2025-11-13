@@ -95,3 +95,37 @@ def som_trajectory(trajectories: ndarray):
         # Mark start and end points
         plt.scatter(x[0], y[0], color=get_color(i), s=50, marker="o")
         plt.scatter(x[-1], y[-1], color=get_color(i), s=50, marker="x")
+
+
+def som_kernel(kernel: ndarray, dim: tuple[int, int], title: str = "SOM Kernel"):
+    """Plot kernel for each possible BMU
+
+    Args:
+        kernel (ndarray): Kernel matrix of shape (H*W, H*W) where each row represents the kernel weights for a given BMU
+    """
+
+    h, w = dim
+
+    # Create a figure with subplots for each possible BMU with higher resolution
+    fig, axes = plt.subplots(h, w, figsize=(2 * h, 2 * w))
+    fig.suptitle(title, fontsize=18)
+
+    # Flatten the axes array for easier indexing
+    axes = axes.flatten()
+
+    # Plot each kernel
+    for i in range(kernel.shape[0]):
+        # Reshape the kernel row to the SOM grid dimensions
+        kernel_grid = kernel[i].reshape(h, w)
+
+        # Create the subplot
+        im = axes[i].imshow(kernel_grid, cmap="viridis", origin="lower", interpolation='nearest')
+        axes[i].set_xticks([])
+        axes[i].set_yticks([])
+
+        # Add a colorbar for each subplot
+        plt.colorbar(im, ax=axes[i], shrink=0.8, aspect=20)
+
+    # Adjust the layout
+    plt.tight_layout()
+    plt.subplots_adjust(top=0.95)

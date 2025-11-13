@@ -94,7 +94,9 @@ def display_som_clustering(
     nmi = som_nmi(val_centroids, som_label, val_labels)
     print(f"Average {title}: {labels.mean()}, Morans I: {midx}, ARI: {ari}, NMI: {nmi}")
 
-    labeled_som(centroids, labels, dim=som_dim, title=title, normalize=False, scale=False)
+    labeled_som(
+        centroids, labels, dim=som_dim, title=title, normalize=False, scale=False
+    )
     savefig(save_dir / f"{name}.pdf")
     plt.clf()
 

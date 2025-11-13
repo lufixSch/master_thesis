@@ -10,7 +10,7 @@ from .vae import (
     ProbVAE,
     MseVAE,
 )
-from .som import SOM, PSOM
+from .som import SOM, SOMKernel, PlusKernel, SquareKernel, GaussianKernel, PSOM
 from .dpsom import DPSOM
 from .encoder_decoder import (
     FCNNEncoderDecoder,
@@ -28,6 +28,7 @@ __all__ = [
     "RatschlabTDPSOM",
     "MultimodalProbVAE",
     "ProbVAE",
+    "ConditionalProbVae",
     "MseVAE",
     "FCNNEncoderDecoder",
     "RnnEncoderDecoder",
@@ -35,6 +36,10 @@ __all__ = [
     "HybridRnnEncoderDecoder",
     "EncoderDecoder",
     "SOM",
+    "SOMKernel",
+    "PlusKernel",
+    "SquareKernel",
+    "GaussianKernel",
     "PSOM",
     "DPSOM",
 ]

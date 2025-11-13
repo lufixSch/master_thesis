@@ -1,7 +1,8 @@
 import math
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from optuna import Trial
 import optuna
@@ -11,7 +12,7 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from ..data import eICUDataset
-from ..models import SOM, ProbVAE
+from ..models import SOM, SOMKernel, GaussianKernel, PlusKernel, SquareKernel, ProbVAE
 from ..const import LOG_DIR
 from .util import TrainingConfig, grad_norm
 from . import _som_args as cli_args
@@ -25,7 +26,21 @@ class SomTrainingConfig(TrainingConfig):
     decay_steps: int
     sample_z: bool
 
+    kernel: str
+    kernel_params: dict[str, Any]
+
     max_gradient: float | None = None
+
+
+def get_kernel_args(args: Namespace) -> dict[str, Any]:
+    """Fetch kernel specific parameters from cli arguments"""
+
+    if args.kernel == PlusKernel.__name__ or args.kernel == SquareKernel.__name__:
+        return {"weight": args.kernel_weight}
+    if args.kernel == GaussianKernel.__name__:
+        return {"sigma": args.kernel_sigma, "decay": args.kernel_decay}
+
+    raise ValueError(f"Unknown Kernel: {args.kernel}")
 
 
 def train_som(
@@ -35,6 +50,7 @@ def train_som(
     writer: SummaryWriter,
     model_dir: Path,
     vae: ProbVAE,
+    kernel: SOMKernel | None = None,
     som: SOM | None = None,
     device: str = "cpu",
     debug: bool = False,
@@ -45,6 +61,10 @@ def train_som(
     conf.save(model_dir / "training_config.json", overwrite=True)
 
     vae = vae.to(device)
+
+    # Initialize Kernel if not provided
+    if kernel is None:
+        kernel = SOMKernel.build(conf.kernel, conf.dim, **conf.kernel_params)
 
     # Initialize SOM if not provided
     if som is None:
@@ -66,7 +86,7 @@ def train_som(
     best_train_loss: tuple[int, float] = (0, math.inf)
     best_val_loss: tuple[int, float] = (0, math.inf)
 
-    loss_titles = ["Total Loss", "Commitment Loss", "SOM Loss"]
+    loss_titles = ["Total Loss", "Commitment Loss"]
     for epoch in range(1, conf.epochs + 1):
         ## Training phase
         som.train()
@@ -89,7 +109,7 @@ def train_som(
                     z = z_dist.mean
 
             # Calculate loss
-            losses = som.loss(z)
+            losses = som.loss(z, kernel.get().to(device))
             loss = losses[0]  # Total Loss
 
             optimizer.zero_grad()
@@ -143,7 +163,7 @@ def train_som(
                     z = z_dist.mean
 
                 # Calculate loss
-                losses = som.loss(z)
+                losses = som.loss(z, kernel.get().to(device))
                 loss = losses[0]  # Total Loss
 
                 loss_sums = [
@@ -188,6 +208,7 @@ def train_som(
 
         # Update schedulers
         scheduler.step()
+        kernel.compute(epoch)
 
     som.save(model_dir / "final.pth")
 
@@ -202,6 +223,7 @@ def main():
 
     cli_args.default(parser)
     cli_args.hyperparameters(parser)
+    cli_args.kernel(parser)
 
     args = parser.parse_args()
 
@@ -229,6 +251,8 @@ def main():
             random_seed=args.seed,
             sample_z=args.sample_z,
             max_gradient=args.max_gradient,
+            kernel=args.kernel,
+            kernel_params=get_kernel_args(args),
         )
 
     print("Training Configuration:")
@@ -260,7 +284,6 @@ def main():
 
     for param in vae.parameters():
         param.requires_grad = False
-
 
     print(f"Starting Training on device: {args.device}")
     train_som(
