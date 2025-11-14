@@ -14,6 +14,7 @@ from tqdm import tqdm
 from ..data import eICUDataset
 from ..models import SOM, SOMKernel, GaussianKernel, PlusKernel, SquareKernel, ProbVAE
 from ..const import LOG_DIR
+from ..benchmark import som_purity, som_nmi
 from .util import TrainingConfig, grad_norm
 from . import _som_args as cli_args
 
@@ -148,9 +149,10 @@ def train_som(
         ## Validation phase
         som.eval()
         loss_sums = [0.0 for _ in loss_titles]
+        metric_sums = {"NMI": 0.0, "Purity": 0.0}
 
         with torch.no_grad():
-            for x, s, _ in val_loader:
+            for x, s, y in val_loader:
                 x = x.to(device)
                 s = s.to(device)
 
@@ -170,9 +172,20 @@ def train_som(
                     sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
                 ]
 
+                # Calculate metrics
+                k = torch.stack(som.forward(z), dim=2).flatten(0, 1).cpu().numpy()
+
+                # Select Mortality labels (12h look ahead)
+                y_mortality = y[:, :, 2].flatten(0, 1).numpy()
+                metric_sums["NMI"] += som_nmi(k, y_mortality, som.dim)
+                metric_sums["Purity"] += som_purity(k, y_mortality, som.dim)
+
         batch_cnt = len(val_loader)
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
+
+        for name, metric_sum in metric_sums.items():
+            writer.add_scalar(f"{stage_name[1]}/{name}", metric_sum / batch_cnt, epoch)
 
         avg_val_loss = loss_sums[0] / batch_cnt
 

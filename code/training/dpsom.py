@@ -19,14 +19,13 @@ from .util import (
     torch_deterministic,
     TrainingConfig,
 )
-from .vae import LinearKLScheduler, train_vae, VaeTrainingConfig
+from .vae import LinearKLScheduler, train_vae, VaeTrainingConfig, get_type_specific_args
 from .som import train_som, SomTrainingConfig
 from ..models import (
     DPSOM,
     ProbVAE,
+    PlusKernel,
     EncoderDecoder,
-    FCNNEncoderDecoder,
-    RnnEncoderDecoder,
 )
 from ..data import eICUDataset
 from ..const import LOG_DIR
@@ -431,6 +430,8 @@ def train_dpsom_full(
                 conf.som_decay_factor,
                 conf.som_decay_steps,
                 conf.sample_z,
+                PlusKernel.__name__,
+                {"weight": 0.25},
                 conf.max_gradient,
             ),
             train_loader,
@@ -438,6 +439,7 @@ def train_dpsom_full(
             writer,
             model_dir / "som",
             model.vae,
+            None,
             model.psom.som,
             device,
             debug,
@@ -509,20 +511,7 @@ def main():
             kl_anneal_warmup=args.kl_anneal_warmup,
             dropout=args.dropout,
             encoder_decoder_type=args.type,
-            type_specific={"layer_dims": args.layer_dims}
-            if args.type == FCNNEncoderDecoder.__name__
-            else {
-                "rnn_type": args.rnn_type,
-                "hidden_dim": args.hidden_dim,
-                "num_layers": args.num_layers,
-            }
-            if args.type == RnnEncoderDecoder.__name__
-            else {
-                "rnn_type": args.rnn_type,
-                "hidden_dim": args.hidden_dim,
-                "proj_dims": args.proj_dims,
-                "skip_con": args.skip_connections,
-            },
+            type_specific=get_type_specific_args(args),
             norm=args.norm,
             max_gradient=args.max_gradient,
         )

@@ -48,6 +48,10 @@ def som_labels(
         grid[x, y] += labels[i]
         cnt[x, y] += 1
 
+    # Entries to which no vector is assigned are labeled as 0
+    cnt[cnt == 0] = 1
+    grid[cnt == 0] = 0
+
     if mean:
         grid = np.divide(grid, cnt)
 

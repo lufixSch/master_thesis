@@ -337,6 +337,29 @@ class PSOM(Model):
         self.som_loss = self.som.loss
         self.dist_flat = self.som.dist_flat
 
+        k = torch.arange(0, dim[0] * dim[1])
+
+        # Get the coordinates of the centroids in the SOM grid
+        k_1 = k // dim[1]
+        k_2 = k % dim[1]
+
+        # Find neighbour indices in the SOM grid
+        k1_not_top = k_1 < (dim[0] - 1)
+        k1_not_bottom = k_1 > 0
+        k2_not_right = k_2 < (dim[1] - 1)
+        k2_not_left = k_2 > 0
+
+        k1_up = torch.where(k1_not_top, k_1 + 1, torch.zeros_like(k_1))
+        k1_down = torch.where(k1_not_bottom, k_1 - 1, torch.full_like(k_1, dim[0] - 1))
+        k2_right = torch.where(k2_not_right, k_2 + 1, torch.zeros_like(k_2))
+        k2_left = torch.where(k2_not_left, k_2 - 1, torch.full_like(k_2, dim[1] - 1))
+
+        # Get the indices of the neighbours
+        self._k_up = (k1_up * dim[1] + k_2).long().to(device)
+        self._k_down = (k1_down * dim[1] + k_2).long().to(device)
+        self._k_right = (k_1 * dim[1] + k2_right).long().to(device)
+        self._k_left = (k_1 * dim[1] + k2_left).long().to(device)
+
     @property
     def feature_dim(self):
         return self.som.feature_dim
@@ -386,10 +409,10 @@ class PSOM(Model):
         """
 
         # Gather soft assignment of neighbours for each centroid
-        q_up = q[:, :, self.som._k_up]
-        q_down = q[:, :, self.som._k_down]
-        q_left = q[:, :, self.som._k_left]
-        q_right = q[:, :, self.som._k_right]
+        q_up = q[:, :, self._k_up]
+        q_down = q[:, :, self._k_down]
+        q_left = q[:, :, self._k_left]
+        q_right = q[:, :, self._k_right]
 
         neighbour_assignments = torch.stack([q_up, q_down, q_left, q_right], dim=3)
 

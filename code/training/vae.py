@@ -132,15 +132,11 @@ def _run_vae_step(
     x_hat, z_dist, z = model.forward(x, s)
 
     if writer:
+        step = ((epoch - 1) * n_batches) + i_batch
+        writer.add_scalar(f"{stage_name[0]} (Values)/X Std", x_hat.std.mean(), step)
+        writer.add_scalar(f"{stage_name[0]} (Values)/Z Std", z_dist.std.mean(), step)
         writer.add_scalar(
-            f"{stage_name[0]} (Values)/X Std",
-            torch.exp(0.5 * x_hat.log_var).mean(),
-            ((epoch - 1) * n_batches) + i_batch,
-        )
-        writer.add_scalar(
-            f"{stage_name[0]} (Values)/Z Std",
-            torch.exp(0.5 * z_dist.log_var).mean(),
-            (epoch - 1) * n_batches + i_batch,
+            f"{stage_name[0]} (Values)/Z Mean (abs)", z_dist.mean.abs().mean(), step
         )
 
     if (
