@@ -15,6 +15,11 @@ def som_morans_i_weights(som: np.ndarray) -> np.ndarray:
 
         for node_i, node_j in product(range(height), range(width)):
             node_idx = node_i * width + node_j
+
+            if idx == node_idx:
+                weights[idx, node_idx] = 0
+                continue
+
             node = som[node_i, node_j]
 
             distance = np.abs(base - node).sum()  # Manhattan distance
@@ -41,19 +46,12 @@ def morans_i(labels: np.ndarray, weights: np.ndarray) -> float:
     n = labels.shape[0]
     w = np.sum(weights)
 
-    # Calculate the mean of the labels
     mean = np.mean(labels)
 
-    # Calculate deviations from the mean
     deviations = labels - mean
-
-    # Create a matrix of deviations
     deviations_matrix = np.outer(deviations, deviations)
 
-    # Calculate the numerator using matrix operations
     numerator = np.sum(weights * deviations_matrix)
-
-    # Calculate the denominator using matrix operations
     denominator = np.sum(deviations**2)
 
     # Avoid division by zero
@@ -65,41 +63,105 @@ def morans_i(labels: np.ndarray, weights: np.ndarray) -> float:
     return float(morans_i)
 
 
-def som_ari(centroids: np.ndarray, som_labels: np.ndarray, labels: np.ndarray) -> float:
+def som_ari(centroids: np.ndarray, labels: np.ndarray, dim: tuple[int, int]) -> float:
     """Calculate rand index adjusted for chance of centroids based on SOM cluster labels and ground truth labels
 
     Args:
         centroids (ndarray[N, 2]): List of vectors clustered with the SOM each entry contains the row and column of the controid it was assigned to.
-        som_labels (ndarray[N]): SOM cluster labels for each data point
         labels (ndarray[N]): Ground truth labels for each data point
+        dim (tuple[int, int]): SOM dimensions
 
     Returns:
         float: ARI of the clustering
     """
 
-    pred_labels = som_labels[centroids[:, 0], centroids[:, 1]]
-    labels_nan = np.isnan(pred_labels)
-    pred_labels = pred_labels[~labels_nan]
-    labels = labels[~labels_nan]
-
+    pred_labels = centroids[:, 0] * dim[1] + centroids[:, 1]
     return float(metrics.adjusted_rand_score(labels, pred_labels))
 
 
-def som_nmi(centroids: np.ndarray, som_labels: np.ndarray, labels: np.ndarray) -> float:
+def som_nmi(centroids: np.ndarray, labels: np.ndarray, dim: tuple[int, int]) -> float:
     """Calculate normalized mutual information of centroids based on SOM cluster labels and ground truth labels
 
     Args:
         centroids (ndarray[N, 2]): List of vectors clustered with the SOM each entry contains the row and column of the controid it was assigned to.
-        som_labels (ndarray[N]): SOM cluster labels for each data point
         labels (ndarray[N]): Ground truth labels for each data point
+        dim (tuple[int, int]): SOM dimensions
 
     Returns:
-        float: ARI of the clustering
+        float: NMI of the clustering
     """
 
-    pred_labels = som_labels[centroids[:, 0], centroids[:, 1]]
-    labels_nan = np.isnan(pred_labels)
-    pred_labels = pred_labels[~labels_nan]
-    labels = labels[~labels_nan]
+    pred_labels = centroids[:, 0] * dim[1] + centroids[:, 1]
+    return float(
+        metrics.normalized_mutual_info_score(
+            labels, pred_labels, average_method="geometric"
+        )
+    )
 
-    return float(metrics.normalized_mutual_info_score(labels, pred_labels))
+
+def som_ami(centroids: np.ndarray, labels: np.ndarray, dim: tuple[int, int]) -> float:
+    """Calculate adjusted mutual information of centroids based on SOM cluster labels and ground truth labels
+
+    Args:
+        centroids (ndarray[N, 2]): List of vectors clustered with the SOM each entry contains the row and column of the controid it was assigned to.
+        labels (ndarray[N]): Ground truth labels for each data point
+        dim (tuple[int, int]): SOM dimensions
+
+    Returns:
+        float: AMI of the clustering
+    """
+
+    pred_labels = centroids[:, 0] * dim[1] + centroids[:, 1]
+    return float(
+        metrics.adjusted_mutual_info_score(
+            labels, pred_labels, average_method="geometric"
+        )
+    )
+
+
+def cluster_purity(labels_true: np.ndarray, labels_pred: np.ndarray):
+    """
+    Calculate clustering purity
+
+    Args:
+        labels_true (ndarray[N]): true labels
+        labels_pred (ndarray[N]): predicted labels
+
+    Returns
+        float: Cluster purity
+    """
+
+    assert labels_pred.size == labels_true.size
+
+    D = max(labels_pred.max(), labels_true.max()) + 1
+    w = np.zeros((D, D), dtype=np.int64)
+
+    for pred, true in zip(labels_pred, labels_true):
+        w[pred, true] += 1
+
+    label_mapping = w.argmax(axis=1)
+    labels_pred_voted = labels_pred.copy()
+    for i, pred in enumerate(labels_pred):
+        labels_pred_voted[i] = label_mapping[pred]
+
+    return float(metrics.accuracy_score(labels_pred_voted, labels_true))
+
+
+def som_purity(
+    centroids: np.ndarray, labels: np.ndarray, dim: tuple[int, int]
+) -> float:
+    """Calculate cluster purity of centroids based on SOM cluster labels and ground truth labels
+
+    Args:
+        centroids (ndarray[N, 2]): List of vectors clustered with the SOM each entry contains the row and column of the controid it was assigned to.
+        labels (ndarray[N]): Ground truth labels for each data point
+        dim (tuple[int, int]): SOM dimensions
+
+    Returns:
+        float: AMI of the clustering
+    """
+
+    pred_labels = (centroids[:, 0] * dim[1] + centroids[:, 1]).astype(np.int64)
+    labels = labels.astype(np.int64)
+
+    return cluster_purity(labels, pred_labels)

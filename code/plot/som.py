@@ -119,7 +119,9 @@ def som_kernel(kernel: ndarray, dim: tuple[int, int], title: str = "SOM Kernel")
         kernel_grid = kernel[i].reshape(h, w)
 
         # Create the subplot
-        im = axes[i].imshow(kernel_grid, cmap="viridis", origin="lower", interpolation='nearest')
+        im = axes[i].imshow(
+            kernel_grid, cmap="viridis", origin="lower", interpolation="nearest"
+        )
         axes[i].set_xticks([])
         axes[i].set_yticks([])
 

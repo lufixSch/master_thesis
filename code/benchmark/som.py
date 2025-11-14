@@ -17,7 +17,14 @@ from ..plot import (
     savefig,
 )
 from .util import savemetrics
-from .clustering import morans_i, som_ari, som_morans_i_weights, som_nmi
+from .clustering import (
+    morans_i,
+    som_ari,
+    som_morans_i_weights,
+    som_nmi,
+    som_ami,
+    som_purity,
+)
 
 BATCH_SIZE = 100
 """Batch size for centroid calculation to reduce memory footprint"""
@@ -84,15 +91,18 @@ def display_som_clustering(
     som_embeddings: np.ndarray,
     save_dir: Path,
 ):
-    som_label = np.round(
-        som_labels(centroids, labels, som_dim, normalize=True, scale=True)
-    )
+    val_labels = val_labels.astype(np.int64)  # Ensures integer labels
 
+    som_label = som_labels(centroids, labels, som_dim, normalize=False, scale=True)
     morans_weights = som_morans_i_weights(som_embeddings)
     midx = morans_i(som_label.flatten(), morans_weights)
-    ari = som_ari(val_centroids, som_label, val_labels)
-    nmi = som_nmi(val_centroids, som_label, val_labels)
-    print(f"Average {title}: {labels.mean()}, Morans I: {midx}, ARI: {ari}, NMI: {nmi}")
+    ari = som_ari(val_centroids, val_labels, som_dim)
+    nmi = som_nmi(val_centroids, val_labels, som_dim)
+    ami = som_ami(val_centroids, val_labels, som_dim)
+    purity = som_purity(val_centroids, val_labels, som_dim)
+    print(
+        f"{title:28}| Average: {labels.mean():.4}, Morans I: {midx:.4}, ARI: {ari:.4}, NMI: {nmi:.4}, AMI: {ami:.4}, Purity: {purity:.4}"
+    )
 
     labeled_som(
         centroids, labels, dim=som_dim, title=title, normalize=False, scale=False
@@ -100,7 +110,7 @@ def display_som_clustering(
     savefig(save_dir / f"{name}.pdf")
     plt.clf()
 
-    return {"morans_i": midx, "ari": ari, "nmi": nmi}
+    return {"morans_i": midx, "ari": ari, "nmi": nmi, "purity": purity}
 
 
 def display_som(
@@ -123,6 +133,7 @@ def display_som(
         s_batch = train_input_static[i : i + BATCH_SIZE]
         z = vae.encode(x_batch, s_batch).mean
         batch_rows, batch_cols = som(z)
+
         batch_centroids = np.stack(
             [batch_rows.flatten().cpu(), batch_cols.flatten().cpu()], axis=1
         )
