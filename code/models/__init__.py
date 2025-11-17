@@ -19,6 +19,7 @@ from .encoder_decoder import (
     HybridRnnEncoderDecoder,
     EncoderDecoder,
 )
+from .prediction import MultiVariableClassifier, Classifier
 
 from .distributions import IndependentNormal
 
@@ -42,4 +43,6 @@ __all__ = [
     "GaussianKernel",
     "PSOM",
     "DPSOM",
+    "MultiVariableClassifier",
+    "Classifier",
 ]
