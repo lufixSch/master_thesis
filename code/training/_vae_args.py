@@ -55,9 +55,6 @@ def default(parser: ArgumentParser):
         "--epochs", type=int, default=100, help="Number of epochs for joint training"
     )
     parser.add_argument(
-        "--batch-size", type=int, default=300, help="Batch size for training"
-    )
-    parser.add_argument(
         "--conditional",
         action="store_true",
         help="Use Conditional VAE architecture",
@@ -72,6 +69,9 @@ def default(parser: ArgumentParser):
 def hyperparameters(parser: ArgumentParser):
     """Hyberparameter arguments"""
 
+    parser.add_argument(
+        "--batch-size", type=int, default=300, help="Batch size for training"
+    )
     parser.add_argument(
         "--max-gradient", type=float, help="Max gradient value for gradient clipping"
     )

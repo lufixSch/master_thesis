@@ -4,7 +4,7 @@ from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import torch
 from torch.utils.data import DataLoader, random_split
@@ -234,6 +234,8 @@ def train_vae(
 
             if loss.isinf().any() or loss.isnan().any():
                 print("WARNING: skipping batch because of Inf/NaN loss")
+                if tuner:
+                    raise optuna.exceptions.TrialPruned()
                 continue
 
             optimizer.zero_grad()
@@ -439,13 +441,71 @@ def main():
     )
 
 
+def suggest_layer_dims(
+    name: str,
+    min: int,
+    max: int,
+    dim_min: int,
+    dim_max: int,
+    trial: Trial,
+):
+    """Dynamically build layers array for parameter tuning"""
+
+    n_layers = trial.suggest_int(f"{name}_n_layers", min, max)
+
+    return [
+        trial.suggest_int(f"{name}_layer_{i}", dim_min, dim_max)
+        for i in range(n_layers)
+    ]
+
+
+def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
+    """Build encoder/decoder specific parameter variations for parameter tuning"""
+
+    if args.type == FCNNEncoderDecoder.__name__:
+        return {
+            "layer_dims": suggest_layer_dims(
+                "layer_dims", 1, 5, 100, 1000, trial
+            )
+        }
+    if args.type == RnnEncoderDecoder.__name__:
+        return {
+            "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
+            "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
+            "num_layers": trial.suggest_int("num_layers", 1, 5),
+            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
+        }
+    if args.type == MultimodalLstmEncoderDecoder.__name__:
+        return {
+            "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
+            "num_layers": trial.suggest_int("num_layers", 1, 5),
+            "static_layers": suggest_layer_dims(
+                "static_layers", 1, 5, 50, 1000, trial
+            ),
+            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
+        }
+    if args.type == HybridRnnEncoderDecoder.__name__:
+        return {
+            "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
+            "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
+            "proj_dims": suggest_layer_dims(
+                "static_layers", 1, 5, 50, 1000, trial
+            ),
+            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
+        }
+
+    raise ValueError(f"Unknown EncoderDecoder: {args.type}")
+
+
 def tune():
     parser = ArgumentParser(description="Tune Hyperparameters with RayTune")
 
     parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "tune" / "vae")
+    parser.add_argument("--trials", type=int, default=100)
+    parser.add_argument("--jobs", type=int, default=100)
 
     cli_args.default(parser)
-    cli_args.model_specific(parser)
+    # cli_args.model_specific(parser)
 
     args = parser.parse_args()
 
@@ -469,30 +529,31 @@ def tune():
         data, lengths=[args.train_split, 1 - args.train_split]
     )
 
-    train_loader = DataLoader(train_subset, shuffle=True, batch_size=args.batch_size)
-    val_loader = DataLoader(val_subset, shuffle=True, batch_size=args.batch_size)
-
     # Setup Parameter Tuning
     def tuner(trial: Trial, model_dir: Path, log_dir: Path):
         conf = VaeTrainingConfig(
+            random_seed=args.seed,
+            train_split=args.train_split,
+            batch_size=trial.suggest_categorical("batch_size", [50, 100, 300, 400]),
+            epochs=args.epochs,
+            latent_dim=trial.suggest_categorical("latent_dim", [20, 30, 50, 100, 120]),
+            learning_rate=trial.suggest_float("learning_rate", 1e-5, 3e-3),
+            decay_factor=trial.suggest_float("decay_factor", 0.9, 0.999),
+            decay_steps=trial.suggest_int("decay_steps", 1, 20),
+            kl_weight=trial.suggest_float("kl_weight", 0, 1e-2),
+            kl_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),
+            kl_anneal_time=trial.suggest_int("kl_anneal_time", 50, 800),
+            kl_anneal_warmup=trial.suggest_int("kl_anneal_warmup", 0, 50),
+            dropout=trial.suggest_float("dropout", 0, 0.5),
+            encoder_decoder_type=args.type,
+            type_specific=get_type_specific_ranges(args, trial),
+            max_gradient=trial.suggest_float("max_gradient", 0.1, 100, log=True),
+            norm=cast(
+                Literal["batch", "layer"] | None,
+                trial.suggest_categorical("norm", ["layer", None]),
+            ),
             conditional=args.conditional,
             use_static=not args.no_static,
-            max_gradient=trial.suggest_float("max_gradient", 0.5, 1.5),
-            latent_dim=trial.suggest_categorical("latent_dim", [30, 50, 100]),
-            learning_rate=trial.suggest_float("learning_rate", 1e-4, 1e-3),
-            decay_factor=trial.suggest_float("decay_factor", 0.9, 0.999),
-            decay_steps=trial.suggest_int("decay_steps", 1, 10),
-            kl_weight=trial.suggest_float("kl_weight", 1e-7, 1e-2, log=True),
-            kl_weight_max=trial.suggest_float("kl_weight_max", 0.5, 1.0),
-            kl_anneal_time=trial.suggest_int("kl_anneal_time", 50, 300),
-            kl_anneal_warmup=trial.suggest_categorical("kl_anneal_warmup", [5, 10, 20]),
-            dropout=0.3,  # trial.suggest_float("dropout", 0.2, 0.7),
-            batch_size=300,  # trial.suggest_categorical("batch_size", [100, 300, 400]),
-            epochs=args.epochs,
-            train_split=args.train_split,
-            random_seed=args.seed,
-            encoder_decoder_type=args.type,
-            type_specific=get_type_specific_args(args),
         )
 
         id = trial.number
@@ -502,6 +563,12 @@ def tune():
         # Create directories if they don't exist
         log_dir.mkdir(parents=True, exist_ok=True)
         model_dir.mkdir(parents=True, exist_ok=True)
+
+        # Initialize data loader
+        train_loader = DataLoader(
+            train_subset, shuffle=True, batch_size=conf.batch_size
+        )
+        val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
 
         # Initialize Tensor Board Writer
         writer = SummaryWriter(log_dir)
@@ -514,6 +581,7 @@ def tune():
             model_dir=model_dir,
             device=args.device,
             debug=False,
+            tuner=trial,
         )
 
         return val_loss[1]

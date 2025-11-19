@@ -80,6 +80,18 @@ def hyperparameters(parser: ArgumentParser):
         help="The learning rate for the optimization",
     )
     parser.add_argument(
+        "--decay-factor",
+        type=float,
+        default=0.99,
+        help="The decay factor of the learning rate",
+    )
+    parser.add_argument(
+        "--decay-steps",
+        type=int,
+        default=4,
+        help="The number of steps (epochs) after which the decay factor is applied",
+    )
+    parser.add_argument(
         "--max-gradient", type=float, help="Max gradient value for gradient clipping"
     )
     parser.add_argument(
@@ -95,8 +107,30 @@ def hyperparameters(parser: ArgumentParser):
         default=0.1,
         help="Dropout probability for the classifier",
     )
+
     parser.add_argument(
-        "--sample-z",
-        action="store_true",
-        help="Whether to sample from the latent space or use the latent mean as input for the SOM",
+        "--kl-weight",
+        type=float,
+        default=0.0,
+        help="Initial weight of the regularization part in the ELBO loss",
     )
+    parser.add_argument(
+        "--kl-weight-max",
+        type=float,
+        default=1.0,
+        help="Maximum weight of the regularization part in the ELBO loss",
+    )
+    parser.add_argument(
+        "--kl-anneal-time",
+        type=int,
+        default=200,
+        help="How many epochs it should take for the KL weight to increase by one",
+    )
+    parser.add_argument(
+        "--kl-anneal-warmup",
+        type=int,
+        default=10,
+        help="Number of epochs before the KL weight is increased the first time",
+    )
+
+    parser.add_argument("--theta", type=float, default=1, help="Weight for VAE loss")

@@ -16,6 +16,7 @@ from ..data import eICUDataset
 from ..models import MultiVariableClassifier, Classifier, ProbVAE
 from ..const import LOG_DIR
 from .util import TrainingConfig, grad_norm
+from .vae import LinearKLScheduler
 from . import _classifier_args as cli_args
 
 
@@ -23,11 +24,20 @@ from . import _classifier_args as cli_args
 class ClassifierTrainingConfig(TrainingConfig):
     learning_rate: float
     max_gradient: float | None
+    decay_steps: int
+    decay_factor: float
+
     hidden_dims: list[int]
     dropout: float
+
     joint_training: bool
-    sample_z: bool
     label_config: dict[str, dict[str, Any]]
+
+    kl_weight: float
+    kl_weight_max: float
+    kl_anneal_time: int
+    kl_anneal_warmup: int
+    theta: float
 
 
 def label_config_from_encoding_config(
@@ -64,6 +74,35 @@ def label_config_from_encoding_config(
     return label_config
 
 
+def save_models(
+    name: str,
+    model_dir: Path,
+    classifier: MultiVariableClassifier,
+    joint_training: bool,
+    lr: float,
+    epoch: int,
+):
+    """Save classifier and vae (if joint training) checkpoints"""
+
+    classifier.save(
+        model_dir / f"{name}.pth",
+        training_state={
+            "epoch": epoch,
+            "lr": lr,
+        },
+    )
+
+    if joint_training:
+        classifier.vae.save(
+            model_dir / "vae" / f"{name}.pth",
+            training_state={
+                "epoch": epoch,
+                "lr": lr,
+                "kl_weight": classifier.vae.kl_weight,
+            },
+        )
+
+
 def train_classifier(
     conf: ClassifierTrainingConfig,
     train_loader: DataLoader,
@@ -82,7 +121,6 @@ def train_classifier(
 
     # Initialize VAE and classifier
     vae = vae.to(device)
-    vae = vae.eval()  # Freeze VAE weights unless doing joint training
 
     # Initialize classifier if not provided
     if classifier is None:
@@ -97,7 +135,9 @@ def train_classifier(
                 var_config["encoding_type"],
             )
 
-        classifier = MultiVariableClassifier(classifiers, device=device).to(device)
+        classifier = MultiVariableClassifier(
+            vae, classifiers, conf.theta, device=device
+        ).to(device)
 
     # Build slices from label config
     label_slices = {
@@ -105,25 +145,35 @@ def train_classifier(
     }
 
     # Initialize optimizers
-    if conf.joint_training:
-        optimizer = torch.optim.Adam(
-            list(vae.parameters()) + list(classifier.parameters()),
-            lr=conf.learning_rate,
-        )
-    else:
-        optimizer = torch.optim.Adam(classifier.parameters(), lr=conf.learning_rate)
+    optimizer = torch.optim.Adam(classifier.parameters(), lr=conf.learning_rate)
+    kl_scheduler = LinearKLScheduler(
+        m=1 / conf.kl_anneal_time,
+        warmup=conf.kl_anneal_warmup,
+        max=conf.kl_weight_max,
+    )
+    scheduler = torch.optim.lr_scheduler.StepLR(
+        optimizer,
+        step_size=conf.decay_steps,
+        gamma=conf.decay_factor,
+    )
+
+    # Freeze VAE
+    if not conf.joint_training:
+        classifier.freeze_vae()
 
     # Training loop
     best_train_loss: tuple[int, float] = (0, math.inf)
     best_val_loss: tuple[int, float] = (0, math.inf)
 
-    loss_titles = ["Total Loss", *classifier.classifiers.keys()]
+    loss_titles = list(classifier.classifiers.keys())
+    vae_loss_titles = ["VAE Loss", "Reconstruction Loss", "KL Loss"]
     for epoch in range(1, conf.epochs + 1):
         ## Training phase
         classifier.train()
-        if conf.joint_training:
-            vae.train()
+
+        total_loss_sum = 0.0
         loss_sums = [0.0 for _ in loss_titles]
+        vae_loss_sums = [0.0 for _ in vae_loss_titles]
         grad_norm_sum = 0.0
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
@@ -133,37 +183,20 @@ def train_classifier(
             s = s.to(device)
             y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}
 
-            # Get latent representation from VAE
-            if conf.joint_training:
-                z_dist = vae.encode(x, s)
-
-                if conf.sample_z:
-                    z = z_dist.sample()
-                else:
-                    z = z_dist.mean
-            else:
-                with torch.no_grad():
-                    z_dist = vae.encode(x, s)
-
-                    if conf.sample_z:
-                        z = z_dist.sample()
-                    else:
-                        z = z_dist.mean
-
             # Forward pass through classifier
-            logits = classifier(z)
+            x_hat, z_dist, z, logits = classifier.forward(x, s)
 
             # Calculate loss
-            total_loss, loss = classifier.loss(logits, y)
+            total_loss, *vae_losses, losses = classifier.loss(
+                x, x_hat, z_dist, logits, y, s
+            )
 
             optimizer.zero_grad()
             total_loss.backward()
 
             if conf.max_gradient:
                 torch.nn.utils.clip_grad_norm_(
-                    list(vae.parameters()) + list(classifier.parameters())
-                    if conf.joint_training
-                    else classifier.parameters(),
+                    classifier.parameters(),
                     max_norm=conf.max_gradient,
                 )
 
@@ -172,15 +205,28 @@ def train_classifier(
 
             optimizer.step()
 
-            loss_sums[0] += total_loss.item()
-            loss_sums[1:] = [
-                curr_loss + loss[name].item()
-                for name, curr_loss in zip(loss_titles[1:], loss_sums[1:])
+            total_loss_sum += total_loss.item()
+            loss_sums = [
+                curr_loss + losses[name].item()
+                for name, curr_loss in zip(loss_titles, loss_sums)
             ]
+            vae_loss_sums = [
+                sum + new_loss.item()
+                for sum, new_loss in zip(vae_loss_sums, vae_losses)
+            ]
+
             grad_norm_sum += grad_norm(classifier)
 
         batch_cnt = len(train_loader)
+
+        writer.add_scalar(
+            f"{stage_name[0]}/Total Loss", total_loss_sum / batch_cnt, epoch
+        )
+
         for name, loss_sum in zip(loss_titles, loss_sums):
+            writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
+
+        for name, loss_sum in zip(vae_loss_titles, vae_loss_sums):
             writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
 
         writer.add_scalar(
@@ -197,7 +243,9 @@ def train_classifier(
         ## Validation phase
         classifier.eval()
         vae.eval()
+        total_loss_sum = 0.0
         loss_sums = [0.0 for _ in loss_titles]
+        vae_loss_sums = [0.0 for _ in vae_loss_titles]
 
         with torch.no_grad():
             for x, s, y in val_loader:
@@ -205,52 +253,61 @@ def train_classifier(
                 s = s.to(device)
                 y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}
 
-                # Get latent representation from VAE
-                z_dist = vae.encode(x, s)
-                if conf.sample_z:
-                    z = z_dist.sample()
-                else:
-                    z = z_dist.mean
-
                 # Forward pass through classifier
-                logits = classifier(z)
+                x_hat, z_dist, z, logits = classifier.forward(x, s)
 
                 # Calculate loss
-                total_loss, loss = classifier.loss(logits, y)
+                total_loss, *vae_losses, losses = classifier.loss(
+                    x, x_hat, z_dist, logits, y, s
+                )
 
-                loss_sums[0] += total_loss.item()
-                loss_sums[1:] = [
-                    curr_loss + loss[name].item()
-                    for name, curr_loss in zip(loss_titles[1:], loss_sums[1:])
+                total_loss_sum += total_loss.item()
+                loss_sums = [
+                    curr_loss + losses[name].item()
+                    for name, curr_loss in zip(loss_titles, loss_sums)
+                ]
+                vae_loss_sums = [
+                    sum + new_loss.item()
+                    for sum, new_loss in zip(vae_loss_sums, vae_losses)
                 ]
 
         batch_cnt = len(val_loader)
+
+        writer.add_scalar(
+            f"{stage_name[1]}/Total Loss", total_loss_sum / batch_cnt, epoch
+        )
+
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
 
-        avg_val_loss = loss_sums[0] / batch_cnt
+        for name, loss_sum in zip(vae_loss_titles, vae_loss_sums):
+            writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
+
+        avg_val_loss = total_loss_sum / batch_cnt
 
         if avg_val_loss <= best_val_loss[1]:
             best_val_loss = (epoch, avg_val_loss)
 
-            classifier.save(
-                model_dir / "best.pth",
-                training_state={
-                    "epoch": epoch,
-                    "lr": optimizer.param_groups[0]["lr"],
-                },
+            save_models(
+                "best",
+                model_dir,
+                classifier,
+                conf.joint_training,
+                optimizer.param_groups[0]["lr"],
+                epoch,
             )
 
         print(f"Val Loss: {avg_val_loss:.4f}")
 
         # Save model checkpoint
         if epoch % 10 == 0:
-            classifier.save(
-                model_dir / f"epoch_{epoch}.pth",
-                training_state={
-                    "epoch": epoch,
-                    "lr": optimizer.param_groups[0]["lr"],
-                },
+            save_models(
+                f"epoch_{epoch}",
+                model_dir,
+                classifier,
+                conf.joint_training,
+                optimizer.param_groups[0]["lr"],
+                epoch,
             )
 
         # Update for parameter tuning
@@ -260,7 +317,13 @@ def train_classifier(
             if tuner.should_prune():
                 raise optuna.exceptions.TrialPruned()
 
+        # Update schedulers
+        scheduler.step()
+        classifier.vae.kl_weight = kl_scheduler.step(classifier.vae.kl_weight)
+
     classifier.save(model_dir / "final.pth")
+    if conf.joint_training:
+        classifier.vae.save(model_dir / "vae" / "final.pth")
 
     print(f"Best Train Loss: {best_train_loss[1]:.4f} (Epoch: {best_train_loss[0]})")
     print(f"Best Val Loss: {best_val_loss[1]:.4f} (Epoch: {best_val_loss[0]})")
@@ -301,13 +364,19 @@ def main():
             batch_size=args.batch_size,
             train_split=args.train_split,
             learning_rate=args.learning_rate,
+            decay_factor=args.decay_factor,
+            decay_steps=args.decay_steps,
             max_gradient=args.max_gradient,
             hidden_dims=args.hidden_dims,
             dropout=args.dropout,
             joint_training=args.joint_training,
             label_config=label_config,
             random_seed=args.seed,
-            sample_z=args.sample_z,
+            kl_weight=args.kl_weight,
+            kl_weight_max=args.kl_weight_max,
+            kl_anneal_time=args.kl_anneal_time,
+            kl_anneal_warmup=args.kl_anneal_warmup,
+            theta=args.theta,
         )
 
     print("Training Configuration:")
@@ -335,6 +404,9 @@ def main():
     # Load VAE and freeze weights
     vae, _ = ProbVAE.load(args.vae, args.device)
     vae.save(model_dir / "vae.pth")
+
+    if conf.joint_training:
+        (model_dir / "vae").mkdir(parents=True, exist_ok=True)
 
     print(f"Starting Training on device: {args.device}")
     train_classifier(
