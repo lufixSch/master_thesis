@@ -130,6 +130,8 @@ class NumericFeature(StaticFeature):
             feat[feat > self.outlier_max] = self.outlier_max
             feat[feat < self.outlier_min] = self.outlier_min
 
+        feat[feat.isna()] = self.normal
+
         # Normalize values
         feat: Series = (feat - self.min) / (self.max - self.min)
 
@@ -250,7 +252,7 @@ class CategoricalFeature(StaticFeature):
                     "WARNING: Grouping categories is not supported for label encoding!"
                 )
 
-            return labels.to_frame()
+            return labels.rename(column).to_frame()
 
 
 class GroupedCategoricalFeature(StaticFeature):
@@ -309,7 +311,7 @@ class GroupedCategoricalFeature(StaticFeature):
             return dummies
         else:
             labels = feat.cat.codes
-            return labels.to_frame()
+            return labels.rename(column).to_frame()
 
 
 class CategoricalPathFeature(StaticFeature):
@@ -339,7 +341,7 @@ class CategoricalPathFeature(StaticFeature):
         """Reformat path with the given options"""
 
         segments = path.split("/")
-        return "/".join(segments[drop : drop + keep])
+        return "/".join([s.strip() for s in segments[drop : drop + keep]])
 
     @classmethod
     def default_config(
@@ -360,7 +362,7 @@ class CategoricalPathFeature(StaticFeature):
             "categories": categories,
             "default": 0,
             "method": "one-hot",
-            "group_per_patient": True,
+            "multiple_per_patient": True,
             "drop": drop,
             "keep": keep,
         }
@@ -372,12 +374,12 @@ class CategoricalPathFeature(StaticFeature):
 
 
 def static_encoding_configs(
-    table: eICUTable, features: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+    table: eICUTable, features: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
     """Compute the default config for a list of static features
 
     Args:
-        table (eICUTable): The table which contains all features
+        table (eICUTable): The table containing all static data
         features (list[dict[str, Any]]): List containing the feature class name and the required kwargs for `default_config()`
 
     Returns:
@@ -386,21 +388,21 @@ def static_encoding_configs(
 
     df = table.load()
 
-    return [
-        {
+    return {
+        name: {
             "class": feat["class"],
             "config": StaticFeature.get_cls(feat["class"]).default_config(
-                df, feat["column"], feat
+                df, name, feat
             ),
         }
-        for feat in features
-    ]
+        for name, feat in features.items()
+    }
 
 
 def static_join_tables(
     patients: list[int],
     tables: dict[str, eICUTable],
-    features: dict[str, list[dict[str, Any]]],
+    features: dict[str, dict[str, dict[str, Any]]],
 ) -> DataFrame:
     """Join all selected static variables in one DataFrame"""
 
@@ -410,12 +412,14 @@ def static_join_tables(
         # Use query instead of df.loc[patients, :] to avoid KeyError if patient doesn't exist in table
         tab_df = tables[table].load().query("patientunitstayid in @patients")
 
-        for feat in tab_features:
-            cls = StaticFeature.get_cls(feat["class"])
+        for column, config in tab_features.items():
+            col = cast(Series, tab_df[column])
 
-            col = cast(Series, tab_df[feat["column"]]).to_frame().astype(cls.dtype)
-            col.columns = [feat["name"]]
+            for key, val in config.get("mappings", {}).items():
+                col[col == key] = val
 
+            col = col.to_frame().astype(config["dtype"])
+            col.columns = [config["name"]]
             columns.append(col)
 
     df: DataFrame = columns[0]
@@ -444,10 +448,10 @@ def static_encode(
 
 def static_dataset(
     patients: list[int], static: eICUTable, configurations: dict[str, dict[str, Any]]
-) -> NDArray:
+) -> tuple[NDArray, NDArray]:
     """Returns static variables as numpy array ready to use for model training"""
 
-    df = static_encode(static, configurations)
+    df: DataFrame = static_encode(static, configurations)
     df = df.loc[patients]
 
-    return df.to_numpy()
+    return df.to_numpy(), df.columns.to_numpy()

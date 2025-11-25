@@ -46,7 +46,7 @@ class HybridFeature(ABC):
     @classmethod
     @abstractmethod
     def default_config(
-        cls, df: DataFrame, column: str, kwargs: dict = {}
+        cls, st: DataFrame, column: str, kwargs: dict = {}
     ) -> dict[str, Any]:
         """Default encoding config
 
@@ -66,7 +66,8 @@ class HybridFeature(ABC):
     @abstractmethod
     def timegrid(
         self,
-        df: DataFrame,
+        ts: DataFrame,
+        st: DataFrame,
         column: str,
         start: Timedelta,
         end: Timedelta,
@@ -78,6 +79,8 @@ class HybridFeature(ABC):
 
         Args:
             df (DataFrame): Data frame containing the required columns for this feature for only ONE patient
+            ts (DataFrame): Timeseries features for only ONE patient
+            st (DataFrame): Static features for only ONE patient
             column (str): Name of the column which contains the initial data
             start (Timedelta): The starting point of the timegrid
             end (Timedelta): The end point of the timegrid
@@ -104,9 +107,9 @@ class HybridCategoricalFeature(HybridFeature):
 
     @classmethod
     def default_config(
-        cls, df: DataFrame, column: str, kwargs: dict = {}
+        cls, st: DataFrame, column: str, kwargs: dict = {}
     ) -> dict[str, Any]:
-        conf = CategoricalFeature.default_config(df, column, kwargs)
+        conf = CategoricalFeature.default_config(st, column, kwargs)
         conf["back_fill"] = [6, 12, 24]
 
         return conf
@@ -125,7 +128,8 @@ class HybridCategoricalFeature(HybridFeature):
 
     def timegrid(
         self,
-        df: DataFrame,
+        ts: DataFrame,
+        st: DataFrame,
         column: str,
         start: Timedelta,
         end: Timedelta,
@@ -141,8 +145,8 @@ class HybridCategoricalFeature(HybridFeature):
         timegrid[column] = timegrid[column].cat.set_categories(self.cat.categories)
 
         # Set last value to the discharge value
-        if not df.empty:
-            timegrid.iloc[-1] = df.iloc[0][column]
+        if not st.empty:
+            timegrid.iloc[-1] = st.iloc[0][column]
 
         return timegrid
 
@@ -163,15 +167,15 @@ class HybridGroupedCategoricalFeature(HybridFeature):
 
     @classmethod
     def default_config(
-        cls, df: DataFrame, column: str, kwargs: dict = {}
+        cls, st: DataFrame, column: str, kwargs: dict = {}
     ) -> dict[str, Any]:
-        conf = GroupedCategoricalFeature.default_config(df, column, kwargs)
+        conf = GroupedCategoricalFeature.default_config(st, column, kwargs)
         conf["back_fill"] = [6, 12, 24]
 
         return conf
 
     def encode(self, df: DataFrame, column: str, freq: str) -> DataFrame:
-        df = df.resample(freq).last()
+        df = df[column].resample(freq).last().to_frame()
 
         subsets = [self.cat.encode(df, column)]
         for steps in self.back_fill:
@@ -184,14 +188,15 @@ class HybridGroupedCategoricalFeature(HybridFeature):
 
     def timegrid(
         self,
-        df: DataFrame,
+        ts: DataFrame,
+        st: DataFrame,
         column: str,
         start: Timedelta,
         end: Timedelta,
         resolution: str,
     ) -> DataFrame:
         feat = cast(
-            Series, df[column].apply(self.cat.map_category).astype(self.cat.dtype)
+            Series, st[column].apply(self.cat.map_category).astype(self.cat.dtype)
         )
 
         # Create empty DataFrame with time index
@@ -204,44 +209,171 @@ class HybridGroupedCategoricalFeature(HybridFeature):
         timegrid[column] = timegrid[column].cat.set_categories(self.cat.categories)
 
         # Set last value to the discharge value
-        if not df.empty:
+        if not st.empty:
             timegrid.iloc[-1] = feat.iloc[-1]
 
         return timegrid
 
 
+class RiskScoreFeature(HybridFeature):
+    """Interpolate risk score based on Apache mortality prediction and discharge score
+
+    NOTE: Requires a discharge column to be part of the dataframe
+    """
+
+    def __init__(
+        self,
+        k: float,
+        discharge_column: str,
+        discharge_categories: list[str],
+        discharge_mappings: dict[str, str],
+        discharge_default: int,
+        mortality_column: str,
+    ) -> None:
+        self.cat = GroupedCategoricalFeature(
+            discharge_categories, discharge_mappings, discharge_default, "label"
+        )
+
+        self.discharge_column = discharge_column
+        self.mortailty_column = mortality_column
+        self.k = k
+
+    @classmethod
+    def default_config(
+        cls, st: DataFrame, column: str, kwargs: dict = {}
+    ) -> dict[str, Any]:
+        discharge_column: str = kwargs["discharge_column"]
+        assert type(discharge_column) is str, "`discharge_column` must be of type `str`"
+
+        mortality_column: str = kwargs["mortality_column"]
+        assert type(discharge_column) is str, "`mortality_column` must be of type `str`"
+
+        feat = cast(Series, st[discharge_column]).astype("category")
+        categories = feat.cat.categories.to_list()
+
+        return {
+            "k": 0.5,
+            "discharge_column": discharge_column,
+            "discharge_categories": categories,
+            "discharge_mappings": {},
+            "discharge_default": 0,
+            "mortality_column": mortality_column,
+        }
+
+    def encode(self, df: DataFrame, column: str, freq: str) -> DataFrame:
+        return df[column].resample(freq).last()
+
+    def timegrid(
+        self,
+        ts: DataFrame,
+        st: DataFrame,
+        column: str,
+        start: Timedelta,
+        end: Timedelta,
+        resolution: str,
+    ) -> DataFrame:
+        # WARNING: This might result in inconsistent behaviour as it is not specified, from which Apache Score version the prediction is chosen
+        mortality = (
+            st[self.mortailty_column].groupby(level=0).first(skipna=False).to_numpy()
+        )
+        discharge = self.cat.encode(st, self.discharge_column)[
+            self.discharge_column
+        ].to_numpy()
+
+        R0 = mortality
+        RT = discharge / len(self.cat.categories)
+
+        # Create empty DataFrame with time index
+        time_index = pd.timedelta_range(start=start, end=end, freq=resolution)
+        timegrid = pd.DataFrame(index=time_index)
+
+        t = time_index.total_seconds().to_numpy() / 60 / 60
+        T0 = cast(float, t.min())
+        T = cast(float, t.max())
+
+        timegrid[column] = R0 + (RT - R0) / (
+            1 + np.exp(-self.k * (t - T0 - (T - T0) / 2))
+        )
+
+        return timegrid
+
+
 def hybrid_encoding_configs(
-    table: eICUTable, features: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+    timeseries: eICUTimeseriesTable,
+    static: eICUTable,
+    features: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
     """Compute the default config for a list of static features
 
     Args:
-        table (eICUTable): The table which contains all features
-        features (list[dict[str, Any]]): List containing the feature class name and the required kwargs for `default_config()`
+        timeseries (eICUTimeseriesTable): The table that contains all timeseries variables
+        static (eICUTable): The table that contains all static variables
+        features (dict[str, dict[str, Any]]): Dictionary mapping each feature name to a feature class name and the required kwargs for `default_config()`
 
     Returns:
-        list[dict[str, Any]]: List of encoding parameters
+        dict[dict, dict[str, Any]]: Dictionary of encoding parameters
     """
 
-    df = table.load()
+    # ts = timeseries.load()  # WARNING: Could lead to memory overflow
+    st = static.load()
 
-    return [
-        {
+    return {
+        name: {
             "class": feat["class"],
             "config": HybridFeature.get_cls(feat["class"]).default_config(
-                df, feat["column"], feat
+                st, name, feat
             ),
         }
-        for feat in features
-    ]
+        for name, feat in features.items()
+    }
+
+
+def risk_score(
+    patient: int,
+    dischargeTable: eICUTable,
+    apacheTable: eICUTable,
+    start: Timedelta,
+    end: Timedelta,
+    resolution: str,
+    k: float,
+    apache_version: str,
+    mortality_column: str,
+    discharge_column: str,
+    discharge_feature: HybridGroupedCategoricalFeature,
+) -> DataFrame:
+    """Creates a risk score function based on the apache predicted mortality and the discharge classes"""
+
+    df_apache = apacheTable.where(f"patientunitstayid={patient}")
+    df_apache = df_apache[df_apache["apacheVersion"] == apache_version]
+
+    mortality = cast(Series, df_apache[mortality_column])
+
+    df_discharge = dischargeTable.where(f"patientunitstayid={patient}")
+    discharge = discharge_feature.cat.encode(df_discharge, discharge_column)[
+        discharge_column
+    ].iloc[0]
+
+    R0 = mortality
+    RT = discharge / len(discharge_feature.cat.categories)
+
+    # Create empty DataFrame with time index
+    time_index = pd.timedelta_range(start=start, end=end, freq=resolution)
+    timegrid = pd.DataFrame(index=time_index)
+
+    t = time_index.total_seconds() / 60
+    T0 = cast(float, time_index.min())
+    T = cast(float, time_index.max())
+
+    timegrid["risk"] = R0 + (RT - R0) / (1 + np.exp(-k * (t - T0 - (T - T0) / 2)))
+
+    return timegrid
 
 
 def _hybrid_create_timegrid_patient(
     patient: int,
     timegrid: eICUTimeseriesTable,
-    tables: dict[str, eICUTable],
-    features: dict[str, list[dict[str, Any]]],
-    configurations: dict[str, dict[str, Any]],
+    static: eICUTable,
+    features: dict[str, dict[str, Any]],
     sampling_freq: str,
 ) -> DataFrame:
     """Extend all selected hybrid variables to timegrid and join in one DataFrame for one patient"""
@@ -249,23 +381,17 @@ def _hybrid_create_timegrid_patient(
     columns: list[DataFrame] = []
 
     ts_df = timegrid.where(f"patientunitstayid={patient}")
+    st_df = static.where(f"patientunitstayid={patient}")
+
     times = ts_df.index.get_level_values("time")
     start = cast(Timedelta, times.min())
     end = cast(Timedelta, times.max())
 
-    for table, tab_features in features.items():
-        tab_df = tables[table].where(f"patientunitstayid={patient}")
+    for name, feat in features.items():
+        cls = HybridFeature.get_cls(feat["class"])(**feat["config"])
 
-        for feat in tab_features:
-            conf = configurations[feat["name"]]
-            col_name = feat["column"]
-
-            cls = HybridFeature.get_cls(feat["class"])(**conf["config"])
-
-            col = cls.timegrid(tab_df, col_name, start, end, sampling_freq)
-            col.columns = [feat["name"]]
-
-            columns.append(col)
+        col = cls.timegrid(ts_df, st_df, name, start, end, sampling_freq)
+        columns.append(col)
 
     df = pd.concat(columns, axis=1)
     df.index.names = ["time"]
@@ -279,9 +405,8 @@ def _hybrid_create_timegrid_patient(
 def hybrid_create_timegrid(
     patients: list[int],
     timegrid: eICUTimeseriesTable,
-    tables: dict[str, eICUTable],
-    features: dict[str, list[dict[str, Any]]],
-    configurations: dict[str, dict[str, Any]],
+    static: eICUTable,
+    features: dict[str, dict[str, Any]],
     sampling_freq: str,
     n_cpu: int = 1,
 ) -> DataFrame:
@@ -291,9 +416,8 @@ def hybrid_create_timegrid(
         _hybrid_create_timegrid_patient,
         patients,
         timegrid,
-        tables,
+        static,
         features,
-        configurations,
         sampling_freq,
         pm_processes=n_cpu,
     )
@@ -341,7 +465,7 @@ def hybrid_dataset(
     sampling_freq: str,
     duration_min: int,
     n_cpu: int = 1,
-) -> NDArray:
+) -> tuple[NDArray, NDArray]:
     """Returns timeseries variables as numpy matrix ready to use for model training"""
 
     subsets: list[DataFrame] = parmap.map(
@@ -354,4 +478,4 @@ def hybrid_dataset(
         pm_processes=n_cpu,
     )
 
-    return np.array([df.to_numpy() for df in subsets])
+    return np.array([df.to_numpy() for df in subsets]), subsets[0].columns.to_numpy()
