@@ -18,7 +18,6 @@ def default(parser: ArgumentParser):
         type=Path,
         help="Path to VAE checkpoint which will be used to encode the input data into the feature space",
     )
-    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "prediction")
     parser.add_argument(
         "--data",
         type=Path,
@@ -55,22 +54,22 @@ def default(parser: ArgumentParser):
         action="store_true",
         help="Whether to train the VAE and classifier jointly",
     )
-
-
-def hyperparameters(parser: ArgumentParser):
-    """Hyperparameter arguments"""
-
     parser.add_argument(
         "--epochs", type=int, default=30, help="Number of epochs for training"
-    )
-    parser.add_argument(
-        "--batch-size", type=int, default=100, help="Batch size for training"
     )
     parser.add_argument(
         "--train-split",
         type=float,
         default=0.85,
         help="Percent (0 to 1) of data to use for Training (The remainder is used for validation, Default: 0.85)",
+    )
+
+
+def hyperparameters(parser: ArgumentParser):
+    """Hyperparameter arguments"""
+
+    parser.add_argument(
+        "--batch-size", type=int, default=100, help="Batch size for training"
     )
     parser.add_argument(
         "--learning-rate",

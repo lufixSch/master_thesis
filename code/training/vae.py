@@ -498,7 +498,7 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
 
 
 def tune():
-    parser = ArgumentParser(description="Tune Hyperparameters with RayTune")
+    parser = ArgumentParser(description="Tune VAE Hyperparameters with Optuna")
 
     parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "tune" / "vae")
     parser.add_argument("--trials", type=int, default=100)
@@ -538,7 +538,7 @@ def tune():
             epochs=args.epochs,
             latent_dim=trial.suggest_categorical("latent_dim", [20, 30, 50, 100, 120]),
             learning_rate=trial.suggest_float("learning_rate", 1e-5, 3e-3),
-            decay_factor=trial.suggest_float("decay_factor", 0.9, 0.999),
+            decay_factor=trial.suggest_float("decay_factor", 0.9, 1.0),
             decay_steps=trial.suggest_int("decay_steps", 1, 20),
             kl_weight=trial.suggest_float("kl_weight", 0, 1e-2),
             kl_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),

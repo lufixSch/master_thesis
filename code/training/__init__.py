@@ -4,6 +4,7 @@ from .ratschlab_tdpsom import train_tdpsom, TDPSOMTrainingConfig
 from .vae import train_vae, VaeTrainingConfig
 from .som import train_som, SomTrainingConfig
 from .dpsom import train_dpsom, DPSOMTrainingConfig
+from .prediction import train_predictor, PredictionTrainingConfig
 
 __all__ = [
     "grad_norm",
@@ -17,5 +18,7 @@ __all__ = [
     "train_som",
     "SomTrainingConfig",
     "train_dpsom",
-    "DPSOMTrainingConfig"
+    "DPSOMTrainingConfig",
+    "train_predictor",
+    "PredictionTrainingConfig"
 ]

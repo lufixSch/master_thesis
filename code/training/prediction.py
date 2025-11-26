@@ -2,6 +2,7 @@ import json
 import math
 from argparse import ArgumentParser
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ from tqdm import tqdm
 
 from ..data import eICUDataset
 from ..models import MultiVariablePredictor, Classifier, Regressor, Predictor, ProbVAE
-from ..const import LOG_DIR
+from ..const import LOG_DIR, MODEL_DIR
 from .util import TrainingConfig, grad_norm
 from .vae import LinearKLScheduler
 from . import _prediction_args as cli_args
@@ -64,6 +65,21 @@ DEFAULT_LABEL_CONFIG = {
         Regressor.__name__,
         {"bounded": False},
         (8, 9),
+    ),
+    "apache_6": (
+        Regressor.__name__,
+        {"bounded": False},
+        (9, 10),
+    ),
+    "apache_12": (
+        Regressor.__name__,
+        {"bounded": False},
+        (10, 11),
+    ),
+    "apache_24": (
+        Regressor.__name__,
+        {"bounded": False},
+        (11, 12),
     ),
 }
 
@@ -116,7 +132,7 @@ def save_models(
         )
 
 
-def train_classifier(
+def train_predictor(
     conf: PredictionTrainingConfig,
     label_conf: dict[str, tuple[str, dict[str, Any], tuple[int, int]]],
     train_loader: DataLoader,
@@ -349,6 +365,8 @@ def main():
         description="Train label prediction on eICU data using VAE latent space"
     )
 
+    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "prediction")
+
     cli_args.default(parser)
     cli_args.hyperparameters(parser)
 
@@ -391,10 +409,7 @@ def main():
     print(conf.display())
     print("-" * 30 + "\n")
 
-    label_config_path: Path | None = args.label_config
-    if not label_config_path:
-        label_config_path = model_dir / "label_config.json"
-
+    label_config_path: Path = args.label_config or model_dir / "label_config.json"
     if label_config_path.exists():
         with open(label_config_path, "r") as f:
             label_config = json.load(f)
@@ -435,7 +450,7 @@ def main():
         (model_dir / "vae").mkdir(parents=True, exist_ok=True)
 
     print(f"Starting Training on device: {args.device}")
-    train_classifier(
+    train_predictor(
         conf,
         label_config,
         train_loader,
@@ -448,5 +463,151 @@ def main():
     )
 
 
-if __name__ == "__main__":
-    main()
+def tune():
+    parser = ArgumentParser(description="Tune Prediction Hyperparameters with Optuna")
+
+    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "tune" / "prediction")
+    parser.add_argument("--trials", type=int, default=100)
+    parser.add_argument("--jobs", type=int, default=100)
+
+    cli_args.default(parser)
+
+    args = parser.parse_args()
+
+    model_dir: Path = args.model_dir / args.name
+    log_dir: Path = LOG_DIR / "tune" / "prediction" / args.name
+
+    if args.train_split > 1 or args.train_split < 0:
+        raise ValueError("--train-split needs to be between 0 and 1")
+
+    ## Label Config
+    label_config_path: Path = args.label_config or model_dir / "label_config.json"
+    if label_config_path.exists():
+        with open(label_config_path, "r") as f:
+            label_config = json.load(f)
+    else:
+        label_config = DEFAULT_LABEL_CONFIG
+
+    with open(model_dir / "label_config.json", "w") as f:
+        json.dump(label_config, f, indent=2)
+
+    print("Label Configuration:")
+    print("-" * 30)
+    for name, var_conf in label_config.items():
+        print(f"{name:20}: {var_conf}")
+    print("-" * 30 + "\n")
+
+    ## Torch Config
+    torch.manual_seed(args.seed)
+
+    if args.debug:
+        torch.autograd.set_detect_anomaly(True)
+
+    ## Load and preprocess data
+    print("Loading Data...")
+
+    data = eICUDataset(args.data)
+    train_subset, val_subset = random_split(
+        data, lengths=[args.train_split, 1 - args.train_split]
+    )
+
+    # Setup Parameter Tuning
+    def tuner(trial: Trial, model_dir: Path, log_dir: Path):
+        conf = PredictionTrainingConfig(
+            epochs=args.epochs,
+            batch_size=trial.suggest_categorical(
+                "batch_size", [50, 100, 200, 300, 400]
+            ),
+            train_split=args.train_split,
+            learning_rate=trial.suggest_float("learning_rate", 1e-6, 1e-2, log=True),
+            decay_factor=trial.suggest_float("decay_factor", 0.9, 1.0),
+            decay_steps=trial.suggest_int("decay_steps", 1, 20),
+            max_gradient=trial.suggest_float("max_gradient", 0.01, 100, log=True),
+            hidden_dims=[
+                trial.suggest_int(f"hidden_dim_{i}", 5, 100)
+                for i in range(trial.suggest_int("n_layers", 1, 5))
+            ],
+            dropout=trial.suggest_float("dropout", 0.0, 0.5),
+            joint_training=args.joint_training,
+            random_seed=args.seed,
+            kl_weight=trial.suggest_float("kl_weight", 0.0, 0.01),
+            kl_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),
+            kl_anneal_time=trial.suggest_int("kl_anneal_time", 50, 800),
+            kl_anneal_warmup=trial.suggest_int("kl_anneal_warmup", 0, 50),
+            theta=trial.suggest_float("theta", 0.1, 10.0),
+        )
+
+        print("Training Configuration:")
+        print("-" * 30)
+        print(conf.display())
+        print("-" * 30 + "\n")
+
+        id = trial.number
+        model_dir = model_dir / f"trial_{id}"
+        log_dir = log_dir / f"trial_{id}"
+
+        # Create directories if they don't exist
+        log_dir.mkdir(parents=True, exist_ok=True)
+        model_dir.mkdir(parents=True, exist_ok=True)
+
+        # Initialize data loader
+        train_loader = DataLoader(
+            train_subset, shuffle=True, batch_size=conf.batch_size
+        )
+        val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
+
+        # Initialize Tensor Board Writer
+        writer = SummaryWriter(log_dir)
+
+        # Load VAE
+        vae, _ = ProbVAE.load(args.vae, args.device)
+        vae.save(model_dir / "vae.pth")
+
+        if conf.joint_training:
+            (model_dir / "vae").mkdir(parents=True, exist_ok=True)
+
+        # Run training
+        _, val_loss = train_predictor(
+            conf,
+            label_config,
+            train_loader,
+            val_loader,
+            writer,
+            model_dir,
+            vae,
+            device=args.device,
+            debug=False,
+            tuner=trial,
+        )
+
+        return val_loss[1]
+
+    # Create Optuna study
+    study = optuna.create_study(study_name=args.name, direction="minimize")
+
+    try:
+        study.optimize(
+            partial(tuner, model_dir=model_dir, log_dir=log_dir),
+            n_trials=args.trials,
+            n_jobs=args.jobs,
+        )
+    except KeyboardInterrupt:
+        pass
+
+    # Save all configs
+    all_trials = {
+        trial.number: {"loss": trial.values, "parameters": trial.params}
+        for trial in sorted(study.trials, key=lambda t: t.value or 0.0)
+    }
+
+    with open(model_dir / "trials.json", mode="w") as f:
+        json.dump(all_trials, f, indent=2)
+
+    # Print best config
+    trial = study.best_trial
+    params = study.best_params
+    max_key_length = max(len(k) for k in params)
+    lines = [f"{k.ljust(max_key_length)}: {v}" for k, v in params.items()]
+
+    print(f"Best Trial: {trial.number}")
+    print("\n".join(lines))
