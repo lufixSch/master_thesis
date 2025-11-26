@@ -13,15 +13,63 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from ..data import eICUDataset
-from ..models import MultiVariableClassifier, Classifier, ProbVAE
+from ..models import MultiVariablePredictor, Classifier, Regressor, Predictor, ProbVAE
 from ..const import LOG_DIR
 from .util import TrainingConfig, grad_norm
 from .vae import LinearKLScheduler
-from . import _classifier_args as cli_args
+from . import _prediction_args as cli_args
+
+DEFAULT_LABEL_CONFIG = {
+    "mortality": (
+        Classifier.__name__,
+        {"num_classes": 2, "encoding_type": "label"},
+        (0, 1),
+    ),
+    "mortality_6": (
+        Classifier.__name__,
+        {"num_classes": 2, "encoding_type": "label"},
+        (1, 2),
+    ),
+    "mortality_12": (
+        Classifier.__name__,
+        {"num_classes": 2, "encoding_type": "label"},
+        (2, 3),
+    ),
+    "mortality_24": (
+        Classifier.__name__,
+        {"num_classes": 2, "encoding_type": "label"},
+        (3, 4),
+    ),
+    "discharge": (
+        Classifier.__name__,
+        {"num_classes": 4, "encoding_type": "label"},
+        (4, 5),
+    ),
+    "discharge_6": (
+        Classifier.__name__,
+        {"num_classes": 4, "encoding_type": "label"},
+        (5, 6),
+    ),
+    "discharge_12": (
+        Classifier.__name__,
+        {"num_classes": 4, "encoding_type": "label"},
+        (6, 7),
+    ),
+    "discharge_24": (
+        Classifier.__name__,
+        {"num_classes": 4, "encoding_type": "label"},
+        (7, 8),
+    ),
+    "apache": (
+        Regressor.__name__,
+        {"bounded": False},
+        (8, 9),
+    ),
+}
 
 
 @dataclass
-class ClassifierTrainingConfig(TrainingConfig):
+class PredictionTrainingConfig(TrainingConfig):
     learning_rate: float
     max_gradient: float | None
     decay_steps: int
@@ -31,7 +79,6 @@ class ClassifierTrainingConfig(TrainingConfig):
     dropout: float
 
     joint_training: bool
-    label_config: dict[str, dict[str, Any]]
 
     kl_weight: float
     kl_weight_max: float
@@ -40,44 +87,10 @@ class ClassifierTrainingConfig(TrainingConfig):
     theta: float
 
 
-def label_config_from_encoding_config(
-    encoding_config: dict[str, Any],
-) -> dict[str, dict[str, Any]]:
-    label_config = {}
-
-    current_idx = 0
-    for name, var_config in encoding_config.items():
-        num_classes = len(var_config["config"]["categories"])
-        encoding_type = var_config["config"]["method"]
-
-        start = current_idx
-        current_idx += 1 if encoding_type == "label" else num_classes
-
-        label_config[name] = {
-            "num_classes": num_classes,
-            "encoding_type": encoding_type,
-            "slice": (start, current_idx),
-        }
-
-        for variant in var_config["config"]["back_fill"]:
-            var_name = f"{name}_{variant}"
-
-            start = current_idx
-            current_idx += 1 if encoding_type == "label" else num_classes
-
-            label_config[var_name] = {
-                "num_classes": num_classes,
-                "encoding_type": encoding_type,
-                "slice": (start, current_idx),
-            }
-
-    return label_config
-
-
 def save_models(
     name: str,
     model_dir: Path,
-    classifier: MultiVariableClassifier,
+    classifier: MultiVariablePredictor,
     joint_training: bool,
     lr: float,
     epoch: int,
@@ -104,13 +117,14 @@ def save_models(
 
 
 def train_classifier(
-    conf: ClassifierTrainingConfig,
+    conf: PredictionTrainingConfig,
+    label_conf: dict[str, tuple[str, dict[str, Any], tuple[int, int]]],
     train_loader: DataLoader,
     val_loader: DataLoader,
     writer: SummaryWriter,
     model_dir: Path,
     vae: ProbVAE,
-    classifier: MultiVariableClassifier | None = None,
+    predictor: MultiVariablePredictor | None = None,
     device: str = "cpu",
     debug: bool = False,
     tuner: Trial | None = None,
@@ -123,29 +137,28 @@ def train_classifier(
     vae = vae.to(device)
 
     # Initialize classifier if not provided
-    if classifier is None:
+    if predictor is None:
         # Create classifiers for each variable
         classifiers = {}
-        for var_name, var_config in conf.label_config.items():
-            classifiers[var_name] = Classifier(
+        for var_name, (cls_name, var_config, _) in label_conf.items():
+            classifiers[var_name] = Predictor.build(
+                cls_name,
                 vae.latent_dim,
-                var_config["num_classes"],
                 conf.hidden_dims,
                 conf.dropout,
-                var_config["encoding_type"],
+                **var_config,
+                device=device,
             )
 
-        classifier = MultiVariableClassifier(
+        predictor = MultiVariablePredictor(
             vae, classifiers, conf.theta, device=device
         ).to(device)
 
     # Build slices from label config
-    label_slices = {
-        name: slice(*config["slice"]) for name, config in conf.label_config.items()
-    }
+    label_slices = {name: slice(*slices) for name, (_, _, slices) in label_conf.items()}
 
     # Initialize optimizers
-    optimizer = torch.optim.Adam(classifier.parameters(), lr=conf.learning_rate)
+    optimizer = torch.optim.Adam(predictor.parameters(), lr=conf.learning_rate)
     kl_scheduler = LinearKLScheduler(
         m=1 / conf.kl_anneal_time,
         warmup=conf.kl_anneal_warmup,
@@ -159,17 +172,17 @@ def train_classifier(
 
     # Freeze VAE
     if not conf.joint_training:
-        classifier.freeze_vae()
+        predictor.freeze_vae()
 
     # Training loop
     best_train_loss: tuple[int, float] = (0, math.inf)
     best_val_loss: tuple[int, float] = (0, math.inf)
 
-    loss_titles = list(classifier.classifiers.keys())
+    loss_titles = list(label_conf.keys())
     vae_loss_titles = ["VAE Loss", "Reconstruction Loss", "KL Loss"]
     for epoch in range(1, conf.epochs + 1):
         ## Training phase
-        classifier.train()
+        predictor.train()
 
         total_loss_sum = 0.0
         loss_sums = [0.0 for _ in loss_titles]
@@ -184,10 +197,10 @@ def train_classifier(
             y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}
 
             # Forward pass through classifier
-            x_hat, z_dist, z, logits = classifier.forward(x, s)
+            x_hat, z_dist, z, logits = predictor.forward(x, s)
 
             # Calculate loss
-            total_loss, *vae_losses, losses = classifier.loss(
+            total_loss, *vae_losses, losses = predictor.loss(
                 x, x_hat, z_dist, logits, y, s
             )
 
@@ -196,12 +209,12 @@ def train_classifier(
 
             if conf.max_gradient:
                 torch.nn.utils.clip_grad_norm_(
-                    classifier.parameters(),
+                    predictor.parameters(),
                     max_norm=conf.max_gradient,
                 )
 
             if debug:
-                print(f"Gradient: {grad_norm(classifier)}")
+                print(f"Gradient: {grad_norm(predictor)}")
 
             optimizer.step()
 
@@ -215,7 +228,7 @@ def train_classifier(
                 for sum, new_loss in zip(vae_loss_sums, vae_losses)
             ]
 
-            grad_norm_sum += grad_norm(classifier)
+            grad_norm_sum += grad_norm(predictor)
 
         batch_cnt = len(train_loader)
 
@@ -241,7 +254,7 @@ def train_classifier(
         print(f"Train Loss: {avg_train_loss:.4f}")
 
         ## Validation phase
-        classifier.eval()
+        predictor.eval()
         vae.eval()
         total_loss_sum = 0.0
         loss_sums = [0.0 for _ in loss_titles]
@@ -254,10 +267,10 @@ def train_classifier(
                 y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}
 
                 # Forward pass through classifier
-                x_hat, z_dist, z, logits = classifier.forward(x, s)
+                x_hat, z_dist, z, logits = predictor.forward(x, s)
 
                 # Calculate loss
-                total_loss, *vae_losses, losses = classifier.loss(
+                total_loss, *vae_losses, losses = predictor.loss(
                     x, x_hat, z_dist, logits, y, s
                 )
 
@@ -291,7 +304,7 @@ def train_classifier(
             save_models(
                 "best",
                 model_dir,
-                classifier,
+                predictor,
                 conf.joint_training,
                 optimizer.param_groups[0]["lr"],
                 epoch,
@@ -304,7 +317,7 @@ def train_classifier(
             save_models(
                 f"epoch_{epoch}",
                 model_dir,
-                classifier,
+                predictor,
                 conf.joint_training,
                 optimizer.param_groups[0]["lr"],
                 epoch,
@@ -319,11 +332,11 @@ def train_classifier(
 
         # Update schedulers
         scheduler.step()
-        classifier.vae.kl_weight = kl_scheduler.step(classifier.vae.kl_weight)
+        predictor.vae.kl_weight = kl_scheduler.step(predictor.vae.kl_weight)
 
-    classifier.save(model_dir / "final.pth")
+    predictor.save(model_dir / "final.pth")
     if conf.joint_training:
-        classifier.vae.save(model_dir / "vae" / "final.pth")
+        predictor.vae.save(model_dir / "vae" / "final.pth")
 
     print(f"Best Train Loss: {best_train_loss[1]:.4f} (Epoch: {best_train_loss[0]})")
     print(f"Best Val Loss: {best_val_loss[1]:.4f} (Epoch: {best_val_loss[0]})")
@@ -333,7 +346,7 @@ def train_classifier(
 
 def main():
     parser = ArgumentParser(
-        description="Train MultiVariableClassifier on eICU data using VAE latent space"
+        description="Train label prediction on eICU data using VAE latent space"
     )
 
     cli_args.default(parser)
@@ -341,8 +354,8 @@ def main():
 
     args = parser.parse_args()
 
-    model_dir: Path = Path(args.model_dir) / args.name
-    log_dir: Path = LOG_DIR / "classifier" / args.name
+    model_dir: Path = args.model_dir / args.name
+    log_dir: Path = LOG_DIR / "prediction" / args.name
 
     # Create directories if they don't exist
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -352,14 +365,9 @@ def main():
         raise ValueError("--train-split needs to be between 0 and 1")
 
     if args.from_config:
-        conf = ClassifierTrainingConfig.load(args.from_config)
+        conf = PredictionTrainingConfig.load(args.from_config)
     else:
-        with open(args.label_config, mode="r") as f:
-            encoding_config = json.load(f)
-
-        label_config = label_config_from_encoding_config(encoding_config)
-
-        conf = ClassifierTrainingConfig(
+        conf = PredictionTrainingConfig(
             epochs=args.epochs,
             batch_size=args.batch_size,
             train_split=args.train_split,
@@ -370,7 +378,6 @@ def main():
             hidden_dims=args.hidden_dims,
             dropout=args.dropout,
             joint_training=args.joint_training,
-            label_config=label_config,
             random_seed=args.seed,
             kl_weight=args.kl_weight,
             kl_weight_max=args.kl_weight_max,
@@ -382,6 +389,25 @@ def main():
     print("Training Configuration:")
     print("-" * 30)
     print(conf.display())
+    print("-" * 30 + "\n")
+
+    label_config_path: Path | None = args.label_config
+    if not label_config_path:
+        label_config_path = model_dir / "label_config.json"
+
+    if label_config_path.exists():
+        with open(label_config_path, "r") as f:
+            label_config = json.load(f)
+    else:
+        label_config = DEFAULT_LABEL_CONFIG
+
+    with open(model_dir / "label_config.json", "w") as f:
+        json.dump(label_config, f, indent=2)
+
+    print("Label Configuration:")
+    print("-" * 30)
+    for name, var_conf in label_config.items():
+        print(f"{name:20}: {var_conf}")
     print("-" * 30 + "\n")
 
     ## Torch Config
@@ -411,6 +437,7 @@ def main():
     print(f"Starting Training on device: {args.device}")
     train_classifier(
         conf,
+        label_config,
         train_loader,
         val_loader,
         writer,

@@ -26,6 +26,17 @@ class Model(nn.Module):
         )
 
     @classmethod
+    def subclasses(cls) -> list[type[Self]]:
+        """List of subclasses of this class. Recursively includes subclasses of subclasses"""
+
+        classes = []
+        for cl in cls.__subclasses__():
+            classes.append(cl)
+            classes.extend(cl.subclasses())
+
+        return classes
+
+    @classmethod
     def load(cls, path: Path, device: str = "cpu", **overwrite) -> tuple[Self, dict]:
         """Load model checkpoint from file
 

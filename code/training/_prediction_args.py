@@ -18,7 +18,7 @@ def default(parser: ArgumentParser):
         type=Path,
         help="Path to VAE checkpoint which will be used to encode the input data into the feature space",
     )
-    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "classifier")
+    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "prediction")
     parser.add_argument(
         "--data",
         type=Path,
@@ -28,8 +28,7 @@ def default(parser: ArgumentParser):
     parser.add_argument(
         "--label-config",
         type=Path,
-        default=DATA_DIR / "eicu" / "processed" / "label_encoding.json",
-        help="Path to the label encoding configuration file",
+        help="Path to the label configuration file (Will search in the model directory or create new by default)",
     )
     parser.add_argument(
         "-d",
