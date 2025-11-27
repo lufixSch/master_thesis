@@ -1,31 +1,25 @@
 import numpy as np
-from itertools import product
 from sklearn import metrics
 
 
-def som_morans_i_weights(som: np.ndarray) -> np.ndarray:
+def som_morans_i_weights(dim: tuple[int, int]) -> np.ndarray:
     """Calculate spatial weights for SOM cluster using Manhattan distance between nodes"""
-    height, width = som.shape[:2]
-    weights = np.zeros((height * width, height * width))
 
     # Calculate Manhattan distances between all node pairs
-    for i, j in product(range(height), range(width)):
-        idx = i * width + j
-        base = som[i, j]
+    k = np.arange(0, dim[0] * dim[1])
 
-        for node_i, node_j in product(range(height), range(width)):
-            node_idx = node_i * width + node_j
+    # Get the coordinates of the centroids in the SOM grid
+    k_1 = np.expand_dims(k // dim[1], 1)
+    k_2 = np.expand_dims(k % dim[1], 1)
 
-            if idx == node_idx:
-                weights[idx, node_idx] = 0
-                continue
+    # Calculate Manhatten distance between all centroids based on their coordinates
+    # Calculate differences with wrap-around using modulo
+    k_1_diff = np.abs(k_1 - k_1.T)
+    k_2_diff = np.abs(k_2 - k_2.T)
+    k_1_diff = np.min([k_1_diff, dim[0] - k_1_diff], axis=0)
+    k_2_diff = np.min([k_2_diff, dim[1] - k_2_diff], axis=0)
 
-            node = som[node_i, node_j]
-
-            distance = np.abs(base - node).sum()  # Manhattan distance
-            weights[idx, node_idx] = np.exp(-distance)
-
-    return weights
+    return np.exp(-(k_1_diff + k_2_diff))
 
 
 def morans_i(labels: np.ndarray, weights: np.ndarray) -> float:

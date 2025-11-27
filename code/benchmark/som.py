@@ -79,7 +79,7 @@ def som_morans_i(
     """Calculate morans I for a SOM"""
 
     node_labels = som_labels(centroids, labels, dim)
-    weights = som_morans_i_weights(som)
+    weights = som_morans_i_weights(dim)
 
     return morans_i(node_labels.flatten(), weights)
 
@@ -97,8 +97,8 @@ def display_som_clustering(
 ):
     val_labels = val_labels.astype(np.int64)  # Ensures integer labels
 
-    som_label = som_labels(centroids, labels, som_dim, normalize=False, scale=True)
-    morans_weights = som_morans_i_weights(som_embeddings)
+    som_label = som_labels(centroids, labels, som_dim, normalize=False, scale=False)
+    morans_weights = som_morans_i_weights(som_dim)
     midx = morans_i(som_label.flatten(), morans_weights)
     ari = som_ari(val_centroids, val_labels, som_dim)
     nmi = som_nmi(val_centroids, val_labels, som_dim)
@@ -192,6 +192,21 @@ def display_som(
             risk,
             val_centroids.reshape(-1, val_centroids.shape[-1]),
             val_risk,
+            som.dim,
+            som_embeddings,
+            save_dir,
+        )
+
+        apache_name = "apache" + name_postfix
+        apache = train_labels.flatten(0, 1).cpu().numpy()[:, i + 8]
+        val_apache = val_labels.flatten(0, 1).cpu().numpy()[:, i + 8]
+        clustering_stats[apache_name] = display_som_clustering(
+            apache_name,
+            "Apache" + title_postfix,
+            train_centroids,
+            apache,
+            val_centroids.reshape(-1, val_centroids.shape[-1]),
+            val_apache,
             som.dim,
             som_embeddings,
             save_dir,

@@ -15,6 +15,7 @@ from ..plot import (
     reconstruction_sequence,
     latent_space_pca,
     latent_space_tsne,
+    latent_space,
     savefig,
 )
 from .util import savemetrics
@@ -59,14 +60,23 @@ def display_vae(
 
     ## Latent Space
     mortality_rate = val_labels[:, -24:, :4].flatten(0, 1).cpu().numpy().sum(axis=1)
+    apache_score = val_labels[:, -24:, 8].flatten(0, 1).cpu().numpy()
     z_flat = z[:, -24:, :].flatten(0, 1).cpu()
 
-    latent_space_pca(z_flat.numpy(), mortality_rate)
+    pca_embeddings = latent_space_pca(z_flat.numpy(), mortality_rate)
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()
 
-    latent_space_tsne(z_flat.numpy(), mortality_rate)
+    latent_space(pca_embeddings, apache_score, title="PCA Latents Space Representation (APACHE)")
+    savefig(save_dir / "latent_space_pca_apache.pdf")
+    plt.clf()
+
+    tsne_embeddings = latent_space_tsne(z_flat.numpy(), mortality_rate)
     savefig(save_dir / "latent_space_tsne.pdf")
+    plt.clf()
+
+    latent_space(tsne_embeddings, apache_score, title="t-SNE Latents Space Representation (APACHE)")
+    savefig(save_dir / "latent_space_tsne_apache.pdf")
     plt.clf()
 
     z_metrics = {
