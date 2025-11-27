@@ -247,10 +247,9 @@ def train_predictor(
             grad_norm_sum += grad_norm(predictor)
 
         batch_cnt = len(train_loader)
+        avg_train_loss = total_loss_sum / batch_cnt
 
-        writer.add_scalar(
-            f"{stage_name[0]}/Total Loss", total_loss_sum / batch_cnt, epoch
-        )
+        writer.add_scalar(f"{stage_name[0]}/Total Loss", avg_train_loss, epoch)
 
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
@@ -261,8 +260,6 @@ def train_predictor(
         writer.add_scalar(
             f"{stage_name[0]} (Values)/Grad", grad_norm_sum / batch_cnt, epoch
         )
-
-        avg_train_loss = loss_sums[0] / batch_cnt
 
         if avg_train_loss <= best_train_loss[1]:
             best_train_loss = (epoch, avg_train_loss)
@@ -301,18 +298,15 @@ def train_predictor(
                 ]
 
         batch_cnt = len(val_loader)
+        avg_val_loss = total_loss_sum / batch_cnt
 
-        writer.add_scalar(
-            f"{stage_name[1]}/Total Loss", total_loss_sum / batch_cnt, epoch
-        )
+        writer.add_scalar(f"{stage_name[1]}/Total Loss", avg_val_loss, epoch)
 
         for name, loss_sum in zip(loss_titles, loss_sums):
             writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
 
         for name, loss_sum in zip(vae_loss_titles, vae_loss_sums):
             writer.add_scalar(f"{stage_name[1]}/{name}", loss_sum / batch_cnt, epoch)
-
-        avg_val_loss = total_loss_sum / batch_cnt
 
         if avg_val_loss <= best_val_loss[1]:
             best_val_loss = (epoch, avg_val_loss)
@@ -466,7 +460,9 @@ def main():
 def tune():
     parser = ArgumentParser(description="Tune Prediction Hyperparameters with Optuna")
 
-    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "tune" / "prediction")
+    parser.add_argument(
+        "--model-dir", type=str, default=MODEL_DIR / "tune" / "prediction"
+    )
     parser.add_argument("--trials", type=int, default=100)
     parser.add_argument("--jobs", type=int, default=100)
 

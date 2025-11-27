@@ -568,10 +568,6 @@ def main():
         conf.latent_dim = vae.latent_dim
         conf.dropout = vae.dropout
 
-        # TODO: Remove this workaround
-        model.kl_weight = conf.kl_weight
-        model.vae._initial_kl_weight = conf.kl_weight
-
         # Skip VAE pretraining
         args.skip_vae = True
     elif args.checkpoint:
