@@ -125,6 +125,30 @@ def hyperparameters(parser: ArgumentParser):
         default=10,
         help="Number of epochs before the KL weight is increased the first time",
     )
+    parser.add_argument(
+        "--ts-weight",
+        type=float,
+        default=0,
+        help="Initial weight of the temporal smoothness loss",
+    )
+    parser.add_argument(
+        "--ts-weight-max",
+        type=float,
+        default=1.0,
+        help="Maximum weight of the temporal smoothness loss",
+    )
+    parser.add_argument(
+        "--ts-anneal-time",
+        type=int,
+        default=200,
+        help="How many epochs it should take for the TS weight to increase by one",
+    )
+    parser.add_argument(
+        "--ts-anneal-warmup",
+        type=int,
+        default=10,
+        help="Number of epochs before the TS weight is increased the first time",
+    )
 
     parser.add_argument(
         "--latent-dim", type=int, default=100, help="Dimensions of the latent space"
@@ -134,6 +158,14 @@ def hyperparameters(parser: ArgumentParser):
         type=str,
         choices=["batch", "layer"],
         help="Adds layer- or batchnorm to encoder",
+    )
+
+    parser.add_argument(
+        "--conditional-layers",
+        type=int,
+        nargs="+",
+        default=[],
+        help="Dimensions of the hidden layers for embedding the static data as condition (Only used when `--conditional` is set)",
     )
 
 

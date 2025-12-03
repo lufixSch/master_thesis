@@ -7,6 +7,7 @@ from torch.nn.functional import softplus
 
 from .distributions import IndependentNormal
 from .base import Model
+from .losses import temporal_smoothness_loss
 from .encoder_decoder import EncoderDecoder
 
 
@@ -24,6 +25,7 @@ class VAE(Model):
         self,
         base: EncoderDecoder,
         kl_weight: float,
+        ts_weight: float,
         device: str = "cpu",
     ) -> None:
         super(VAE, self).__init__()
@@ -32,6 +34,8 @@ class VAE(Model):
 
         self._initial_kl_weight = kl_weight
         self.kl_weight = kl_weight
+        self._initial_ts_weight = ts_weight
+        self.ts_weight = ts_weight
         self.device = device
 
     @property
@@ -73,6 +77,7 @@ class VAE(Model):
         return {
             "base": self.base.hyperparameters,
             "kl_weight": self._initial_kl_weight,
+            "ts_weight": self._initial_ts_weight,
             "model_type": {
                 "mode": self.__class__.__name__,
                 "base": self.base.__class__.__name__,
@@ -144,9 +149,10 @@ class MseVAE(VAE):
         self,
         base: EncoderDecoder,
         kl_weight: float,
+        ts_weight: float,
         device: str = "cpu",
     ) -> None:
-        super(MseVAE, self).__init__(base, kl_weight, device)
+        super(MseVAE, self).__init__(base, kl_weight, ts_weight, device)
 
         self.latent_mean = nn.Linear(base.encoder_out_dim, base.latent_dim)
         self.latent_logvar = nn.Linear(base.encoder_out_dim, base.latent_dim)
@@ -202,7 +208,8 @@ class MseVAE(VAE):
         x: Tensor,
         x_hat: Tensor,
         z: IndependentNormal,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        z_sample: Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
@@ -211,12 +218,14 @@ class MseVAE(VAE):
             x_hat (torch.Tensor): Reconstructed timeseries input tensor.
             s_hat (torch.Tensor): Reconstructed static input tensor (if exists).
             z (IndependentNormal): Latent distribution
+            z_sample (torch.Tensor): Sampled latent variable
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
                 - Total ELBO loss tensor.
                 - Reconstruction loss tensor.
                 - KL divergence loss tensor.
+                - Temporal Smoothness loss tensor.
         """
 
         # Reconstruction loss
@@ -225,7 +234,15 @@ class MseVAE(VAE):
         # KL divergence loss
         kl_div = z.kl_div().mean()
 
-        return mse_loss + self.kl_weight * kl_div, mse_loss, kl_div
+        # Temporal smoothness loss
+        ts_loss = temporal_smoothness_loss(z_sample, 10)
+
+        return (
+            mse_loss + self.kl_weight * kl_div + self.ts_weight * ts_loss,
+            mse_loss,
+            kl_div,
+            ts_loss,
+        )
 
 
 class ProbVAE(VAE):
@@ -235,9 +252,10 @@ class ProbVAE(VAE):
         self,
         base: EncoderDecoder,
         kl_weight: float,
+        ts_weight: float,
         device: str = "cpu",
     ) -> None:
-        super(ProbVAE, self).__init__(base, kl_weight, device)
+        super(ProbVAE, self).__init__(base, kl_weight, ts_weight, device)
 
         self.latent_mean = nn.Linear(base.encoder_out_dim, base.latent_dim)
         self.latent_logvar = nn.Linear(base.encoder_out_dim, base.latent_dim)
@@ -314,20 +332,28 @@ class ProbVAE(VAE):
         return x_hat, z, z_sample
 
     def loss(
-        self, x: Tensor, x_hat: IndependentNormal, z: IndependentNormal, *_, **__
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        self,
+        x: Tensor,
+        x_hat: IndependentNormal,
+        z: IndependentNormal,
+        z_sample: Tensor,
+        *_,
+        **__,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
             x (torch.Tensor): Timeseries input tensor in original dimensions.
             x_hat (IndependentNormal): Distribution modeling the timeseries reconstruction space given the latent sample
             z (IndependentNormal): Distribution modeling the latent space given the input
+            z_sample (torch.Tensor): Sampled latent variable
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
                 - Total ELBO loss tensor.
                 - Reconstruction loss tensor.
                 - KL divergence loss tensor.
+                - Temporal Smoothness loss tensor.
         """
 
         # Reconstruction loss
@@ -336,7 +362,15 @@ class ProbVAE(VAE):
         # KL divergence loss
         kl_div = z.kl_div().mean()
 
-        return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
+        # Temporal smoothness loss
+        ts_loss = temporal_smoothness_loss(z_sample, 10)
+
+        return (
+            log_lh_loss + self.kl_weight * kl_div + self.ts_weight * ts_loss,
+            log_lh_loss,
+            kl_div,
+            ts_loss,
+        )
 
 
 class MultimodalProbVAE(ProbVAE):
@@ -346,17 +380,18 @@ class MultimodalProbVAE(ProbVAE):
         self,
         base: EncoderDecoder,
         kl_weight: float,
+        ts_weight: float,
         device: str = "cpu",
     ) -> None:
-        super(MultimodalProbVAE, self).__init__(base, kl_weight, device)
+        super(MultimodalProbVAE, self).__init__(base, kl_weight, ts_weight, device)
 
-        # if base.decoder_out_dim_static:
-        self.decoder_mean_static = nn.Linear(
-            base.decoder_out_dim_static, base.input_channels_static
-        )
-        self.decoder_log_var_static = nn.Linear(
-            base.decoder_out_dim_static, base.input_channels_static
-        )
+        if base.decoder_out_dim_static:
+            self.decoder_mean_static = nn.Linear(
+                base.decoder_out_dim_static, base.input_channels_static
+            )
+            self.decoder_log_var_static = nn.Linear(
+                base.decoder_out_dim_static, base.input_channels_static
+            )
 
     def encode(self, x: Tensor, s: Tensor) -> IndependentNormal:
         """Encode the input values
@@ -416,15 +451,17 @@ class MultimodalProbVAE(ProbVAE):
         x: Tensor,
         x_hat: IndependentNormal,
         z: IndependentNormal,
+        z_sample: Tensor,
         s: Tensor,
         s_hat: IndependentNormal | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
         Args:
             x (torch.Tensor): Timeseries input tensor in original dimensions.
             x_hat (IndependentNormal): Distribution modeling the timeseries reconstruction space given the latent sample
             z (IndependentNormal): Distribution modeling the latent space given the input
+            z_sample (torch.Tensor): Sampled latent variable
             s (torch.Tensor): Static input tensor in original dimensions.
             s_hat (IndependentNormal): Distribution modeling the static reconstruction space given the latent sample
 
@@ -433,6 +470,7 @@ class MultimodalProbVAE(ProbVAE):
                 - Total ELBO loss tensor.
                 - Reconstruction loss tensor.
                 - KL divergence loss tensor.
+                - Temporal Smoothness loss tensor.
         """
 
         # Reconstruction loss
@@ -443,19 +481,19 @@ class MultimodalProbVAE(ProbVAE):
         # KL divergence loss
         kl_div = z.kl_div().mean()
 
-        return log_lh_loss + self.kl_weight * kl_div, log_lh_loss, kl_div
+        # Temporal smoothness loss
+        ts_loss = temporal_smoothness_loss(z_sample, 10)
+
+        return (
+            log_lh_loss + self.kl_weight * kl_div + self.ts_weight * ts_loss,
+            log_lh_loss,
+            kl_div,
+            ts_loss,
+        )
 
 
 class ConditionalProbVae(MultimodalProbVAE):
     """Uses static data added to the timeseries data as conditional to model latent space"""
-
-    def __init__(
-        self,
-        base: EncoderDecoder,
-        kl_weight: float,
-        device: str = "cpu",
-    ) -> None:
-        super(MultimodalProbVAE, self).__init__(base, kl_weight, device)
 
     def encode(self, x: Tensor, s: Tensor) -> IndependentNormal:
         """Encode the input values

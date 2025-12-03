@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 from torch import nn
 import torch
 
@@ -53,3 +53,38 @@ class Model(nn.Module):
         model.load_state_dict(ckp["state_dict"])
 
         return model, ckp["training_state"]
+
+    def build_mlp(
+        self,
+        input_dim: int,
+        layer_dims: list[int],
+        dropout: float | None = None,
+        norm: Literal["batch", "layer"] | None = None,
+    ) -> tuple[nn.Sequential, int]:
+        """Create MLP with the given configuration
+
+        Returns:
+            - nn.Sequential: MLP module
+            - int: Output dimension
+        """
+
+        layers = []
+        current_dim = input_dim
+        for dim in layer_dims:
+            layer = [
+                nn.Linear(current_dim, dim),
+                nn.LeakyReLU(),
+            ]
+
+            if dropout:
+                layer.append(nn.Dropout(dropout))
+
+            if norm == "batch":
+                layer.append(nn.BatchNorm1d(dim))
+            elif norm == "layer":
+                layer.append(nn.LayerNorm(dim))
+
+            layers.append(nn.Sequential(*layer))
+            current_dim = dim
+
+        return nn.Sequential(*layers), current_dim

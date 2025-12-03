@@ -87,6 +87,7 @@ class FCNNEncoderDecoder(EncoderDecoder):
         layer_dims: list[int],
         dropout: float = 0,
         norm: Literal["batch", "layer"] | None = None,
+        conditional_dims: list[int] = [],
         **_,  # Drop not required parameters
     ) -> None:
         """
@@ -98,6 +99,7 @@ class FCNNEncoderDecoder(EncoderDecoder):
             layer_dims (list[int]): A list of dimensions for the hidden layers.
             dropout (float): Dropout factor for the feed-forward layers of the VAE (Default: 0).
             norm ("batch" | "layer" | None): Optionally add layer- or batchnorm to encoder (Default: None).
+            conditional_dims (list[int]): A list of dimensions for the hidden layers of the conditional projection.
         """
 
         super(FCNNEncoderDecoder, self).__init__()
@@ -108,16 +110,21 @@ class FCNNEncoderDecoder(EncoderDecoder):
         self.input_length = input_length
 
         self.layer_dims = layer_dims
+        self.conditional_dims = conditional_dims
         self.norm = norm
         self.dropout = dropout
 
         # Build conditional embedder
+        self.cond_proj_out_dim = 0
         if input_channels_static:
-            self.cond_proj = nn.Linear(input_channels_static, input_channels_static)
+            self.cond_proj, self.cond_proj_out_dim = self.build_mlp(
+                input_channels_static,
+                conditional_dims,
+            )
 
         # Build encoder
         layers = []
-        current_dim = input_channels + input_channels_static
+        current_dim = input_channels + self.cond_proj_out_dim
         for dim in layer_dims:
             layer = [
                 nn.Linear(current_dim, dim),
@@ -138,7 +145,7 @@ class FCNNEncoderDecoder(EncoderDecoder):
 
         # Build decoder
         layers = []
-        current_dim = latent_dim + input_channels_static
+        current_dim = latent_dim + self.cond_proj_out_dim
         for dim in reversed(layer_dims):
             layer = [
                 nn.Linear(current_dim, dim),
@@ -166,13 +173,13 @@ class FCNNEncoderDecoder(EncoderDecoder):
             if c is not None:
                 c = c.unsqueeze(1).repeat(1, x.shape[1], 1)
             else:
-                c = torch.zeros(x.shape[0], x.shape[1], self.input_channels_static).to(
+                c = torch.zeros(x.shape[0], x.shape[1], self.cond_proj_out_dim).to(
                     x.device
                 )
 
             x = torch.concat([x, c], dim=-1)
 
-        x = x.view(-1, self.input_channels + self.input_channels_static)
+        # x = x.view(-1, self.input_channels + self.cond_proj_out_dim)
         return self.encoder(x)
 
     def decode(self, z: Tensor, c: Tensor | None = None):
@@ -180,13 +187,13 @@ class FCNNEncoderDecoder(EncoderDecoder):
             if c is not None:
                 c = c.unsqueeze(1).repeat(1, z.shape[1], 1)
             else:
-                c = torch.zeros(z.shape[0], z.shape[1], self.input_channels_static).to(
+                c = torch.zeros(z.shape[0], z.shape[1], self.cond_proj_out_dim).to(
                     z.device
                 )
 
             z = torch.concat([z, c], dim=-1)
 
-        z = z.view(-1, self.latent_dim + self.input_channels_static)
+        # z = z.view(-1, self.latent_dim + self.cond_proj_out_dim)
         return self.decoder(z), None
 
     @property
@@ -199,6 +206,7 @@ class FCNNEncoderDecoder(EncoderDecoder):
             "layer_dims": self.layer_dims,
             "dropout": self.dropout,
             "norm": self.norm,
+            "conditional_dims": self.conditional_dims,
         }
 
 
@@ -217,6 +225,7 @@ class RnnEncoderDecoder(EncoderDecoder):
         dropout: float = 0,
         norm: Literal["batch", "layer"] | None = None,
         skip_con: bool = False,
+        conditional_dims: list[int] = [],
         **_,  # Drop not required parameters
     ) -> None:
         """
@@ -231,6 +240,7 @@ class RnnEncoderDecoder(EncoderDecoder):
             dropout (float): Dropout factor for the encoder.
             norm ("batch" | "layer" | None): Optionally add layer- or batchnorm to encoder (Default: None).
             skip_con (bool): Whether to use skip connections or not.
+            conditional_dims (list[int]): A list of dimensions for the hidden layers of the conditional projection.
         """
         super(RnnEncoderDecoder, self).__init__()
 
@@ -270,7 +280,14 @@ class RnnEncoderDecoder(EncoderDecoder):
 
         # Conditional projection
         if self.input_channels_static:
-            self.cond_proj = nn.Linear(input_channels_static, 2 * hidden_dim)
+            cond_proj, cond_proj_out_dim = self.build_mlp(
+                input_channels_static,
+                conditional_dims,
+            )
+
+            self.cond_proj = cond_proj.append(
+                nn.Linear(cond_proj_out_dim, 2 * hidden_dim)
+            )
 
         # Encoder RNN
         self.encoder_proj = nn.Linear(input_channels, hidden_dim)
@@ -540,6 +557,7 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
         dropout: float,
         skip_con: bool,
         norm: Literal["batch", "layer"] | None = None,
+        conditional_dims: list[int] = [],
         **_,  # Drop not required parameters
     ) -> None:
         """
@@ -554,6 +572,7 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
             dropout (float): Dropout factor for the encoder.
             skip_con (bool): Whether to use skip connections or not.
             norm ("batch" | "layer" | None): Optionally add layer- or batchnorm to encoder (Default: None).
+            conditional_dims (list[int]): A list of dimensions for the hidden layers of the conditional projection.
         """
         super(HybridRnnEncoderDecoder, self).__init__()
 
@@ -594,7 +613,15 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
         )
 
         # Conditional projection
-        self.cond_proj = nn.Linear(input_channels_static, 2 * hidden_dim)
+        if self.input_channels_static:
+            cond_proj, cond_proj_out_dim = self.build_mlp(
+                input_channels_static,
+                conditional_dims,
+            )
+
+            self.cond_proj = cond_proj.append(
+                nn.Linear(cond_proj_out_dim, 2 * hidden_dim)
+            )
 
         # Encoder RNN
         self.encoder_proj = self._build_proj_layer(
@@ -652,6 +679,8 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
         self.decoder_out_dim = hidden_dim
 
     def embedd_cond(self, c: Tensor) -> Tensor:
+        assert self.input_channels_static > 0
+
         return self.cond_proj(c)
 
     @classmethod

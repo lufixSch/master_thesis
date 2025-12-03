@@ -436,7 +436,7 @@ def main():
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
 
-    # Load VAE and freeze weights
+    # Load VAE
     vae, _ = ProbVAE.load(args.vae, args.device)
     vae.save(model_dir / "vae.pth")
 

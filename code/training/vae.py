@@ -49,10 +49,17 @@ class VaeTrainingConfig(TrainingConfig):
     kl_weight_max: float
     kl_anneal_time: int
     kl_anneal_warmup: int
+
+    ts_weight: float
+    ts_weight_max: float
+    ts_anneal_time: int
+    ts_anneal_warmup: int
+
     dropout: float
 
     encoder_decoder_type: str
     type_specific: dict[str, Any]
+    conditional_layers: list[int]
 
     max_gradient: float | None = None
     norm: Literal["batch", "layer"] | None = None
@@ -149,7 +156,7 @@ def _run_vae_step(
         print_invalid_values(s=s)
         print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
 
-    return model.loss(x, x_hat, z_dist, s)
+    return model.loss(x, x_hat, z_dist, z, s)
 
 
 def train_vae(
@@ -180,6 +187,7 @@ def train_vae(
             latent_dim=conf.latent_dim,
             dropout=conf.dropout,
             norm=conf.norm,
+            conditional_dims=conf.conditional_layers,
             **conf.type_specific,
         )
 
@@ -187,12 +195,18 @@ def train_vae(
             model = (ConditionalProbVae if conf.conditional else MultimodalProbVAE)(
                 encoder_decoder,
                 kl_weight=conf.kl_weight,
+                ts_weight=conf.ts_weight,
                 device=device,
             ).to(device)
         else:
+            assert not conf.conditional, (
+                "Conditional VAE can only be trained if static data is allowed!"
+            )
+
             model = ProbVAE(
                 encoder_decoder,
                 kl_weight=conf.kl_weight,
+                ts_weight=conf.ts_weight,
                 device=device,
             ).to(device)
 
@@ -206,12 +220,20 @@ def train_vae(
     kl_scheduler = LinearKLScheduler(
         m=1 / conf.kl_anneal_time, warmup=conf.kl_anneal_warmup, max=conf.kl_weight_max
     )
+    ts_scheduler = LinearKLScheduler(
+        m=1 / conf.ts_anneal_time, warmup=conf.ts_anneal_warmup, max=conf.ts_weight_max
+    )
 
     # Training loop
     best_train_loss: tuple[int, float] = (0, math.inf)
     best_val_loss: tuple[int, float] = (0, math.inf)
 
-    loss_titles = ["Total Loss", "Reconstruction Loss", "KL Loss"]
+    loss_titles = [
+        "Total Loss",
+        "Reconstruction Loss",
+        "KL Loss",
+        "Temporal Smoothness",
+    ]
     for epoch in range(1, conf.epochs + 1):
         ## Training phase
         model.train()
@@ -261,6 +283,7 @@ def train_vae(
             writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
 
         writer.add_scalar(f"{stage_name[0]} (Values)/KL Weight", model.kl_weight, epoch)
+        writer.add_scalar(f"{stage_name[0]} (Values)/TS Weight", model.ts_weight, epoch)
         writer.add_scalar(
             f"{stage_name[0]} (Values)/Grad", grad_norm_sum / batch_cnt, epoch
         )
@@ -341,6 +364,7 @@ def train_vae(
         # Update schedulers
         scheduler.step()
         model.kl_weight = kl_scheduler.step(model.kl_weight)
+        model.ts_weight = ts_scheduler.step(model.ts_weight)
 
     model.save(
         model_dir / "final.pth",
@@ -399,9 +423,14 @@ def main():
             kl_weight_max=args.kl_weight_max,
             kl_anneal_time=args.kl_anneal_time,
             kl_anneal_warmup=args.kl_anneal_warmup,
+            ts_weight=args.ts_weight,
+            ts_weight_max=args.ts_weight_max,
+            ts_anneal_time=args.ts_anneal_time,
+            ts_anneal_warmup=args.ts_anneal_warmup,
             dropout=args.dropout,
             encoder_decoder_type=args.type,
             type_specific=get_type_specific_args(args),
+            conditional_layers=args.conditional_layers,
         )
 
     print("Training Configuration:")
@@ -463,11 +492,7 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
     """Build encoder/decoder specific parameter variations for parameter tuning"""
 
     if args.type == FCNNEncoderDecoder.__name__:
-        return {
-            "layer_dims": suggest_layer_dims(
-                "layer_dims", 1, 5, 100, 1000, trial
-            )
-        }
+        return {"layer_dims": suggest_layer_dims("layer_dims", 1, 5, 100, 1000, trial)}
     if args.type == RnnEncoderDecoder.__name__:
         return {
             "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
@@ -479,18 +504,14 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
         return {
             "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
             "num_layers": trial.suggest_int("num_layers", 1, 5),
-            "static_layers": suggest_layer_dims(
-                "static_layers", 1, 5, 50, 1000, trial
-            ),
+            "static_layers": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
             "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
     if args.type == HybridRnnEncoderDecoder.__name__:
         return {
             "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
             "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
-            "proj_dims": suggest_layer_dims(
-                "static_layers", 1, 5, 50, 1000, trial
-            ),
+            "proj_dims": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
             "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
 
@@ -544,8 +565,15 @@ def tune():
             kl_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),
             kl_anneal_time=trial.suggest_int("kl_anneal_time", 50, 800),
             kl_anneal_warmup=trial.suggest_int("kl_anneal_warmup", 0, 50),
+            ts_weight=trial.suggest_float("kl_weight", 0, 1),
+            ts_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),
+            ts_anneal_time=trial.suggest_int("kl_anneal_time", 50, 800),
+            ts_anneal_warmup=trial.suggest_int("kl_anneal_warmup", 0, 50),
             dropout=trial.suggest_float("dropout", 0, 0.5),
             encoder_decoder_type=args.type,
+            conditional_layers=suggest_layer_dims(
+                "conditional_layers", 1, 3, 5, 100, trial
+            ),
             type_specific=get_type_specific_ranges(args, trial),
             max_gradient=trial.suggest_float("max_gradient", 0.1, 100, log=True),
             norm=cast(
