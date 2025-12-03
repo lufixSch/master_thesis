@@ -48,6 +48,38 @@ def display_vae(
     savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
 
+    ## Latent Space
+    mortality_rate = val_labels[:, -24:, :4].flatten(0, 1).cpu().numpy().sum(axis=1)
+    apache_score = val_labels[:, -24:, 8].flatten(0, 1).cpu().numpy()
+    z_flat = z[:, -24:, :].flatten(0, 1).cpu()
+
+    mortality_clim = np.min(mortality_rate), np.max(mortality_rate)
+    apache_clim = np.min(apache_score), np.max(apache_score)
+
+    pca_embeddings, pca = latent_space_pca(z_flat.numpy(), mortality_rate)
+    pca_xlim, pca_ylim = plt.xlim(), plt.ylim()
+    savefig(save_dir / "latent_space_pca.pdf")
+    plt.clf()
+
+    latent_space(
+        pca_embeddings, apache_score, title="PCA Latent Space Representation (APACHE)"
+    )
+    savefig(save_dir / "latent_space_pca_apache.pdf")
+    plt.clf()
+
+    # tsne_embeddings, tsne = latent_space_tsne(z_flat.numpy(), mortality_rate)
+    # savefig(save_dir / "latent_space_tsne.pdf")
+    # plt.clf()
+    #
+    # latent_space(
+    #     tsne_embeddings,
+    #     apache_score,
+    #     title="t-SNE Latents Space Representation (APACHE)",
+    # )
+    # savefig(save_dir / "latent_space_tsne_apache.pdf")
+    # plt.clf()
+
+    # Display VAE preformance for randomly drawn patient
     for i in range(3):
         # Choose a random row from input and x_hat for reconstruction plot
         idx = np.random.randint(0, val_input.shape[0])
@@ -58,26 +90,31 @@ def display_vae(
         savefig(save_dir / f"reconstructions_{i}.pdf")
         plt.clf()
 
-    ## Latent Space
-    mortality_rate = val_labels[:, -24:, :4].flatten(0, 1).cpu().numpy().sum(axis=1)
-    apache_score = val_labels[:, -24:, 8].flatten(0, 1).cpu().numpy()
-    z_flat = z[:, -24:, :].flatten(0, 1).cpu()
+        mortality_rate = val_labels[idx, -24:, :4].cpu().numpy().sum(axis=1)
+        apache_score = val_labels[idx, -24:, 8].cpu().numpy()
+        pat_z_flat = z[idx, -24:, :].cpu().numpy()
+        pat_z_pca = pca.transform(pat_z_flat)
 
-    pca_embeddings = latent_space_pca(z_flat.numpy(), mortality_rate)
-    savefig(save_dir / "latent_space_pca.pdf")
-    plt.clf()
+        latent_space(
+            pat_z_pca, mortality_rate, title=f"PCA Latent Space - {i}", connect=True
+        )
+        plt.xlim(pca_xlim)
+        plt.ylim(pca_ylim)
+        plt.clim(*mortality_clim)
+        savefig(save_dir / f"latent_space_pca_{i}.pdf")
+        plt.clf()
 
-    latent_space(pca_embeddings, apache_score, title="PCA Latents Space Representation (APACHE)")
-    savefig(save_dir / "latent_space_pca_apache.pdf")
-    plt.clf()
-
-    tsne_embeddings = latent_space_tsne(z_flat.numpy(), mortality_rate)
-    savefig(save_dir / "latent_space_tsne.pdf")
-    plt.clf()
-
-    latent_space(tsne_embeddings, apache_score, title="t-SNE Latents Space Representation (APACHE)")
-    savefig(save_dir / "latent_space_tsne_apache.pdf")
-    plt.clf()
+        latent_space(
+            pat_z_pca,
+            apache_score,
+            title=f"PCA Latent Space - {i} (APACHE)",
+            connect=True,
+        )
+        plt.xlim(pca_xlim)
+        plt.ylim(pca_ylim)
+        plt.clim(*apache_clim)
+        savefig(save_dir / f"latent_space_pca_apache_{i}.pdf")
+        plt.clf()
 
     z_metrics = {
         "z_mean": z.mean().item(),
