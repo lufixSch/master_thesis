@@ -401,17 +401,19 @@ class MultiVariablePredictor(Model):
         x: Tensor,
         x_hat: IndependentNormal,
         z: IndependentNormal,
+        z_sample: Tensor,
         predictions: dict[str, Tensor],
         y: dict[str, Tensor],
         s: Tensor,
         s_hat: IndependentNormal | None = None,
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor, dict[str, Tensor]]:
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, dict[str, Tensor]]:
         """Compute the total loss for the multi-variable predictor
 
         Args:
             x (torch.Tensor): Timeseries input tensor in original dimensions.
             x_hat (IndependentNormal): Distribution modeling the timeseries reconstruction space given the latent sample
             z (IndependentNormal): Distribution modeling the latent space given the input
+            z_sample (torch.Tensor): Sampled latent variable
             predictions (Tensor): Unnormalized logits or predictions [B x T x C]
             y (dict[str, Tensor]): Dictionary mapping variable names to their targets
                 [B x T] or [B x T x C] depending on the predictor type
@@ -424,10 +426,13 @@ class MultiVariablePredictor(Model):
                 - Total ELBO loss tensor.
                 - Reconstruction loss tensor.
                 - KL divergence loss tensor.
+                - Temporal Smoothness loss tensor.
                 - A dictionarry mapping variable names to their specific classification losses
         """
 
-        vae_loss, rec_loss, kl_div = self.vae.loss(x, x_hat, z, s, s_hat)
+        vae_loss, rec_loss, kl_div, ts_loss = self.vae.loss(
+            x, x_hat, z, z_sample, s, s_hat
+        )
 
         losses = {
             name: predictor.loss(predictions[name], y[name])
@@ -436,7 +441,14 @@ class MultiVariablePredictor(Model):
 
         pred_loss = sum(losses.values()) / len(list(self.predictors.keys()))
 
-        return pred_loss + self.theta * vae_loss, vae_loss, rec_loss, kl_div, losses
+        return (
+            pred_loss + self.theta * vae_loss,
+            vae_loss,
+            rec_loss,
+            kl_div,
+            ts_loss,
+            losses,
+        )
 
     @property
     def hyperparameters(self) -> dict[str, Any]:

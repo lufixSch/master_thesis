@@ -200,3 +200,9 @@ def default(parser: ArgumentParser):
         default=3 * 24 * 60,
         help="The last n minutes of the patient stay choose to build the resulting dataset"
     )
+    parser.add_argument(
+        "--test-split",
+        type=float,
+        default=0.10,
+        help="Percent (0 to 1) of data to use for the test data (Default: 0.10)",
+    )

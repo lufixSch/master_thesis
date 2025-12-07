@@ -1,7 +1,7 @@
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Self
 from torch import Generator, Tensor, nn
 import torch
 
@@ -73,6 +73,16 @@ class TrainingConfig:
 
         with open(path, "r") as f:
             return cls(**json.load(f))
+
+    @classmethod
+    def find(cls, path: Path, names: list[str] = ["training_config"]) -> Self | None:
+        """Find training config based on the path to model checkpoint or returns `None`"""
+
+        path = path.parent / "training_config.json"
+        if not path.exists():
+            return None
+
+        return cls.load(path)
 
     def display(self) -> str:
         """Formatted string of the training config for logging"""

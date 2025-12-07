@@ -16,6 +16,7 @@ from ..models import SOM, SOMKernel, GaussianKernel, PlusKernel, SquareKernel, P
 from ..const import LOG_DIR
 from ..benchmark import som_purity, som_nmi
 from .util import TrainingConfig, grad_norm
+from .vae import VaeTrainingConfig
 from . import _som_args as cli_args
 
 
@@ -297,6 +298,10 @@ def main():
 
     for param in vae.parameters():
         param.requires_grad = False
+
+    vae_conf = VaeTrainingConfig.find(args.vae)
+    if vae_conf:
+        vae_conf.save(model_dir / "vae_training_config.json", overwrite=True)
 
     print(f"Starting Training on device: {args.device}")
     train_som(

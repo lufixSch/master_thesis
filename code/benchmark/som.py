@@ -2,11 +2,12 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 import torch
-import numpy as np
-import matplotlib.pyplot as plt
 from torch.utils.data import random_split
+import numpy as np
+from numpy.random import RandomState
+import matplotlib.pyplot as plt
 
-from ..training import torch_deterministic, SomTrainingConfig
+from ..training import torch_deterministic, SomTrainingConfig, VaeTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import SOM, ProbVAE
@@ -16,7 +17,7 @@ from ..plot import (
     labeled_som,
     savefig,
 )
-from .util import savemetrics
+from .util import savemetrics, pick_patient_groups
 from .clustering import (
     morans_i,
     som_ari,
@@ -28,6 +29,12 @@ from .clustering import (
 
 BATCH_SIZE = 100
 """Batch size for centroid calculation to reduce memory footprint"""
+
+
+def _flatten(arr: np.ndarray):
+    """Flatten all dimensions but the last into one dimension"""
+
+    return arr.reshape(-1, arr.shape[-1])
 
 
 def som_labels(
@@ -87,29 +94,37 @@ def som_morans_i(
 def display_som_clustering(
     name: str,
     title: str,
+    train_centroids: np.ndarray,
+    train_labels: np.ndarray,
     centroids: np.ndarray,
     labels: np.ndarray,
-    val_centroids: np.ndarray,
-    val_labels: np.ndarray,
     som_dim: tuple[int, int],
-    som_embeddings: np.ndarray,
     save_dir: Path,
 ):
-    val_labels = val_labels.astype(np.int64)  # Ensures integer labels
+    labels = labels.astype(np.int64)  # Ensures integer labels
 
-    som_label = som_labels(centroids, labels, som_dim, normalize=False, scale=False)
+    som_label = som_labels(
+        train_centroids, train_labels, som_dim, normalize=False, scale=False
+    )
     morans_weights = som_morans_i_weights(som_dim)
     midx = morans_i(som_label.flatten(), morans_weights)
-    ari = som_ari(val_centroids, val_labels, som_dim)
-    nmi = som_nmi(val_centroids, val_labels, som_dim)
-    ami = som_ami(val_centroids, val_labels, som_dim)
-    purity = som_purity(val_centroids, val_labels, som_dim)
+
+    ari = som_ari(centroids, labels, som_dim)
+    nmi = som_nmi(centroids, labels, som_dim)
+    ami = som_ami(centroids, labels, som_dim)
+    purity = som_purity(centroids, labels, som_dim)
+
     print(
         f"{title:28}| Average: {labels.mean():.4}, Morans I: {midx:.4}, ARI: {ari:.4}, NMI: {nmi:.4}, AMI: {ami:.4}, Purity: {purity:.4}"
     )
 
     labeled_som(
-        centroids, labels, dim=som_dim, title=title, normalize=False, scale=False
+        train_centroids,
+        train_labels,
+        dim=som_dim,
+        title=title,
+        normalize=False,
+        scale=False,
     )
     savefig(save_dir / f"{name}.pdf")
     plt.clf()
@@ -124,9 +139,10 @@ def display_som(
     train_input: torch.Tensor,
     train_input_static: torch.Tensor,
     train_labels: torch.Tensor,
-    val_input: torch.Tensor,
-    val_input_static: torch.Tensor,
-    val_labels: torch.Tensor,
+    input: torch.Tensor,
+    input_static: torch.Tensor,
+    labels: torch.Tensor,
+    rng: RandomState = RandomState(),
 ):
     """Display different SOM metrics"""
 
@@ -137,7 +153,6 @@ def display_som(
         s_batch = train_input_static[i : i + BATCH_SIZE]
         z = vae.encode(x_batch, s_batch).mean
         batch_rows, batch_cols = som(z)
-
         batch_centroids = np.stack(
             [batch_rows.flatten().cpu(), batch_cols.flatten().cpu()], axis=1
         )
@@ -147,10 +162,10 @@ def display_som(
             else np.concatenate([train_centroids, batch_centroids], axis=0)
         )
 
-    # Pass Validation data through SOM
-    z = vae.encode(val_input, val_input_static).mean
-    val_rows, val_cols = som(z)
-    val_centroids = torch.stack([val_rows, val_cols], dim=2).cpu().numpy()
+    # Pass data through SOM
+    z = vae.encode(input, input_static).mean
+    rows, cols = som(z)
+    centroids = torch.stack([rows, cols], dim=2).cpu().numpy()
 
     som_usage(train_centroids, dim=som.dim)
     savefig(save_dir / "som_usage.pdf")
@@ -159,7 +174,10 @@ def display_som(
     som_embeddings = som.embeddings.cpu().numpy()
 
     # SOM Clustering
-    patients = [np.random.randint(0, val_input.shape[0]) for _ in range(5)]
+    mortality_rate = labels[:, -1, 0].cpu().numpy()
+    patients, patients_expired = pick_patient_groups(3, list(mortality_rate), rng)
+    print(f"Picked Patients:           {patients}")
+    print(f"Picked Patients (Expired): {patients_expired}")
 
     clustering_stats = {}
 
@@ -168,60 +186,69 @@ def display_som(
         title_postfix = f" ({look_ahead}h look ahead)" if look_ahead > 0 else ""
 
         mortality_name = "mortality_rate" + name_postfix
-        mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, i]
-        val_mortality_rate = val_labels.flatten(0, 1).cpu().numpy()[:, i]
+        mortality_rate = labels.flatten(0, 1).cpu().numpy()[:, i]
+        train_mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, i]
         clustering_stats[mortality_name] = display_som_clustering(
             mortality_name,
             "Mortality" + title_postfix,
             train_centroids,
+            train_mortality_rate,
+            _flatten(centroids),
             mortality_rate,
-            val_centroids.reshape(-1, val_centroids.shape[-1]),
-            val_mortality_rate,
             som.dim,
-            som_embeddings,
             save_dir,
         )
 
         risk_name = "risk" + name_postfix
-        risk = train_labels.flatten(0, 1).cpu().numpy()[:, i + 4]
-        val_risk = val_labels.flatten(0, 1).cpu().numpy()[:, i + 4]
+        risk = labels.flatten(0, 1).cpu().numpy()[:, i + 4]
+        train_risk = train_labels.flatten(0, 1).cpu().numpy()[:, i + 4]
         clustering_stats[risk_name] = display_som_clustering(
             risk_name,
             "Risk" + title_postfix,
             train_centroids,
+            train_risk,
+            _flatten(centroids),
             risk,
-            val_centroids.reshape(-1, val_centroids.shape[-1]),
-            val_risk,
             som.dim,
-            som_embeddings,
             save_dir,
         )
 
         apache_name = "apache" + name_postfix
-        apache = train_labels.flatten(0, 1).cpu().numpy()[:, i + 8]
-        val_apache = val_labels.flatten(0, 1).cpu().numpy()[:, i + 8]
+        apache = labels.flatten(0, 1).cpu().numpy()[:, i + 8]
+        train_apache = train_labels.flatten(0, 1).cpu().numpy()[:, i + 8]
         clustering_stats[apache_name] = display_som_clustering(
             apache_name,
             "Apache" + title_postfix,
             train_centroids,
+            train_apache,
+            _flatten(centroids),
             apache,
-            val_centroids.reshape(-1, val_centroids.shape[-1]),
-            val_apache,
             som.dim,
-            som_embeddings,
             save_dir,
         )
 
         # Plot Patient trajectories
         labeled_som(
             train_centroids,
-            mortality_rate,
+            train_mortality_rate,
             dim=som.dim,
             title="Patient Trajectory for Mortality" + title_postfix,
         )
-        som_trajectory(val_centroids[patients])
+        som_trajectory(centroids[patients])
         savefig(save_dir / f"{mortality_name}_trajectory.pdf")
         plt.clf()
+
+        labeled_som(
+            train_centroids,
+            train_mortality_rate,
+            dim=som.dim,
+            title="Patient Trajectory for Mortality - Expired" + title_postfix,
+        )
+        som_trajectory(centroids[patients_expired])
+        savefig(save_dir / f"{mortality_name}_trajectory_expired.pdf")
+        plt.clf()
+
+        plt.close()
 
     savemetrics(save_dir / "som_clustering.json", clustering_stats)
 
@@ -255,6 +282,12 @@ def main():
     parser.add_argument(
         "--data",
         type=Path,
+        default=DATA_DIR / "eicu" / "processed" / "test_data.h5",
+        help="Path to the test data.",
+    )
+    parser.add_argument(
+        "--train-data",
+        type=Path,
         default=DATA_DIR / "eicu" / "processed" / "data.h5",
         help="Path to the test data.",
     )
@@ -263,6 +296,11 @@ def main():
         type=Path,
         default=PLOT_DIR / "benchmarks" / "som",
         help="Path to the plots directory (Plots will be added to a subdirectory called <name>",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
 
     args = parser.parse_args()
@@ -277,12 +315,24 @@ def main():
     conf = SomTrainingConfig.load(config_path)
     conf.save(save_dir / "training_config.json", overwrite=True)
 
+    vae_config_path = (
+        args.vae.parent / "training_config.json"
+        if args.vae
+        else model_dir / "vae_training_config.json"
+    )
+    vae_conf = VaeTrainingConfig.load(vae_config_path)
+    vae_conf.save(save_dir / "vae_training_config.json", overwrite=True)
+
     # Torch configuration
     torch_deterministic(conf.random_seed)
+    rng = np.random.RandomState(
+        args.seed or conf.random_seed % (2**32)
+    )  # limit seed to np maximum
 
     print("Loading Data...")
+
     # Workaround to get the same train/val data as in training
-    data = eICUDataset(args.data)
+    data = eICUDataset(args.train_data)
     train_subset, val_subset = random_split(
         data, lengths=[conf.train_split, 1 - conf.train_split]
     )
@@ -293,9 +343,10 @@ def main():
     train_input_static = data._static[train_subset].to(args.device)
     train_labels = data._labels[train_subset].to(args.device)
 
-    val_input = data._timeseries[val_subset].to(args.device)
-    val_input_static = data._static[val_subset].to(args.device)
-    val_labels = data._labels[val_subset].to(args.device)
+    test_data = eICUDataset(args.data)
+    input = test_data._timeseries.to(args.device)
+    input_static = test_data._static.to(args.device)
+    labels = test_data._labels.to(args.device)
 
     print("Loading Model...")
     vae_path = args.vae or model_dir / "vae.pth"
@@ -318,9 +369,10 @@ def main():
             train_input,
             train_input_static,
             train_labels,
-            val_input,
-            val_input_static,
-            val_labels,
+            input,
+            input_static,
+            labels,
+            rng,
         )
 
 

@@ -1,6 +1,7 @@
 from argparse import ArgumentParser
 from pathlib import Path
 
+from numpy.random import RandomState
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
@@ -18,39 +19,38 @@ from ..plot import (
     latent_space,
     savefig,
 )
-from .util import savemetrics
+from .util import savemetrics, pick_patient_groups
 
 
 def display_vae(
     save_dir: Path,
     model: ProbVAE,
-    train_input: torch.Tensor,
-    train_input_static: torch.Tensor,
-    train_labels: torch.Tensor,
-    val_input: torch.Tensor,
-    val_input_static: torch.Tensor,
-    val_labels: torch.Tensor,
-    time_sequence_len: int = 72,
+    train_input,
+    train_input_static,
+    train_labels,
+    input: torch.Tensor,
+    input_static: torch.Tensor,
+    labels: torch.Tensor,
+    rng: RandomState = RandomState(),
 ):
     """Display different VAE metrics"""
 
     ## Reconstruction Error
-
-    z = model.encode(val_input, val_input_static).mean
+    z = model.encode(input, input_static).mean
     x_hat = model.decode(z).mean
 
-    train_mean = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
+    mean_predictor = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
     reconstruction_error(
-        val_input.flatten(0, 1).cpu().numpy(),
+        input.flatten(0, 1).cpu().numpy(),
         x_hat.flatten(0, 1).cpu().numpy(),
-        train_mean,
+        mean_predictor,
     )
     savefig(save_dir / "reconstruction_error.pdf")
     plt.clf()
 
     ## Latent Space
-    mortality_rate = val_labels[:, -24:, :4].flatten(0, 1).cpu().numpy().sum(axis=1)
-    apache_score = val_labels[:, -24:, 8].flatten(0, 1).cpu().numpy()
+    mortality_rate = labels[:, -24:, :4].flatten(0, 1).cpu().numpy().sum(axis=1)
+    apache_score = labels[:, -24:, 8].flatten(0, 1).cpu().numpy()
     z_flat = z[:, -24:, :].flatten(0, 1).cpu()
 
     mortality_clim = np.min(mortality_rate), np.max(mortality_rate)
@@ -80,41 +80,52 @@ def display_vae(
     # plt.clf()
 
     # Display VAE preformance for randomly drawn patient
-    for i in range(3):
-        # Choose a random row from input and x_hat for reconstruction plot
-        idx = np.random.randint(0, val_input.shape[0])
+    mortality_rate = labels[:, -1, 0].cpu().numpy()
+    patients, patients_expired = pick_patient_groups(3, list(mortality_rate), rng)
+    print(f"Picked Patients:           {patients}")
+    print(f"Picked Patients (Expired): {patients_expired}")
 
-        reconstruction_sequence(
-            val_input.cpu().numpy()[idx], x_hat.cpu().numpy()[idx], train_mean
-        )
-        savefig(save_dir / f"reconstructions_{i}.pdf")
-        plt.clf()
+    for postfix, patient_group in zip([None, "Expired"], [patients, patients_expired]):
+        pat_title = f"- {postfix}" if postfix else ""
+        pat_postfix = f"_{postfix.lower()}" if postfix else ""
 
-        mortality_rate = val_labels[idx, -24:, :4].cpu().numpy().sum(axis=1)
-        apache_score = val_labels[idx, -24:, 8].cpu().numpy()
-        pat_z_flat = z[idx, -24:, :].cpu().numpy()
-        pat_z_pca = pca.transform(pat_z_flat)
+        for i, pat in enumerate(patient_group):
+            reconstruction_sequence(
+                input.cpu().numpy()[pat], x_hat.cpu().numpy()[pat], mean_predictor
+            )
+            savefig(save_dir / f"reconstructions_{i}{pat_postfix}.pdf")
+            plt.clf()
 
-        latent_space(
-            pat_z_pca, mortality_rate, title=f"PCA Latent Space - {i}", connect=True
-        )
-        plt.xlim(pca_xlim)
-        plt.ylim(pca_ylim)
-        plt.clim(*mortality_clim)
-        savefig(save_dir / f"latent_space_pca_{i}.pdf")
-        plt.clf()
+            mortality_rate = labels[pat, -24:, :4].cpu().numpy().sum(axis=1)
+            apache_score = labels[pat, -24:, 8].cpu().numpy()
+            pat_z_flat = z[pat, -24:, :].cpu().numpy()
+            pat_z_pca = pca.transform(pat_z_flat)
 
-        latent_space(
-            pat_z_pca,
-            apache_score,
-            title=f"PCA Latent Space - {i} (APACHE)",
-            connect=True,
-        )
-        plt.xlim(pca_xlim)
-        plt.ylim(pca_ylim)
-        plt.clim(*apache_clim)
-        savefig(save_dir / f"latent_space_pca_apache_{i}.pdf")
-        plt.clf()
+            latent_space(
+                pat_z_pca,
+                mortality_rate,
+                title=f"PCA Latent Space - {i}{pat_title}",
+                connect=True,
+            )
+            plt.xlim(pca_xlim)
+            plt.ylim(pca_ylim)
+            plt.clim(*mortality_clim)
+            savefig(save_dir / f"latent_space_pca_{i}{pat_postfix}.pdf")
+            plt.clf()
+
+            latent_space(
+                pat_z_pca,
+                apache_score,
+                title=f"PCA Latent Space - {i}{pat_title} (APACHE)",
+                connect=True,
+            )
+            plt.xlim(pca_xlim)
+            plt.ylim(pca_ylim)
+            plt.clim(*apache_clim)
+            savefig(save_dir / f"latent_space_pca_apache_{i}{pat_postfix}.pdf")
+            plt.clf()
+
+            plt.close()
 
     z_metrics = {
         "z_mean": z.mean().item(),
@@ -149,6 +160,12 @@ def main():
     parser.add_argument(
         "--data",
         type=Path,
+        default=DATA_DIR / "eicu" / "processed" / "test_data.h5",
+        help="Path to the test data.",
+    )
+    parser.add_argument(
+        "--train-data",
+        type=Path,
         default=DATA_DIR / "eicu" / "processed" / "data.h5",
         help="Path to the test data.",
     )
@@ -157,6 +174,11 @@ def main():
         type=Path,
         default=PLOT_DIR / "benchmarks" / "vae",
         help="Path to the plots directory (Plots will be added to a subdirectory called <name>",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
 
     args = parser.parse_args()
@@ -173,14 +195,15 @@ def main():
 
     # Torch configuration
     data_generator = torch_deterministic(conf.random_seed)
+    rng = np.random.RandomState(
+        args.seed or conf.random_seed % (2**32)
+    )  # limit seed to np maximum
 
     print("Loading Data...")
-    # Workaround to get the same train/val data as in training
-    data = eICUDataset(Path(args.data))
+    data = eICUDataset(args.train_data)
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
+        data, lengths=[conf.train_split, 1 - conf.train_split]
     )
-
     train_subset = train_subset.indices
     val_subset = val_subset.indices
 
@@ -188,9 +211,10 @@ def main():
     train_input_static = data._static[train_subset].to(args.device)
     train_labels = data._labels[train_subset].to(args.device)
 
-    val_input = data._timeseries[val_subset].to(args.device)
-    val_input_static = data._static[val_subset].to(args.device)
-    val_labels = data._labels[val_subset].to(args.device)
+    test_data = eICUDataset(args.data)
+    input = test_data._timeseries.to(args.device)
+    input_static = test_data._static.to(args.device)
+    labels = test_data._labels.to(args.device)
 
     print("Loading Model...")
     model = ProbVAE.load(args.model, args.device)[0].eval().to(args.device)
@@ -202,9 +226,10 @@ def main():
             train_input,
             train_input_static,
             train_labels,
-            val_input,
-            val_input_static,
-            val_labels,
+            input,
+            input_static,
+            labels,
+            rng,
         )
 
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from enum import Enum
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from pandas import DataFrame
 import h5py
@@ -524,10 +525,20 @@ def main():
 
     label_table = eICUTimeseriesTable("labels", "time", out_dir, dset_key, chunksize)
 
+    # Select Test Split
+    indices = list(range(len(patients)))
+    np.random.shuffle(indices)
+    split = int(np.floor(len(patients) * args.test_split))
+    test_patients = indices[:split]
+    data_patients = indices[split:]
+
     # Combine Timegrid, Static data and Labels to dataset
     print_step("Build final dataset")
     hf = h5py.File(out_dir / "data.h5", "w")
+    hf_test = h5py.File(out_dir / "test_data.h5", "w")
+
     col_grp = hf.create_group("columns")
+    col_grp_test = hf_test.create_group("columns")
 
     timeseries, timeseries_cols = timeseries_dataset(
         patients,
@@ -537,16 +548,22 @@ def main():
         args.duration,
         n_cpu,
     )
-    hf.create_dataset("timeseries", data=timeseries)
+    hf.create_dataset("timeseries", data=timeseries[data_patients])
     col_grp.create_dataset("timeseries", data=timeseries_cols)
+
+    hf_test.create_dataset("timeseries", data=timeseries[test_patients])
+    col_grp_test.create_dataset("timeseries", data=timeseries_cols)
 
     static, static_cols = static_dataset(
         patients,
         static_table,
         static_encoding,
     )
-    hf.create_dataset("static", data=static)
+    hf.create_dataset("static", data=static[data_patients])
     col_grp.create_dataset("static", data=static_cols)
+
+    hf_test.create_dataset("static", data=static[test_patients])
+    col_grp_test.create_dataset("static", data=static_cols)
 
     labels, labels_cols = hybrid_dataset(
         patients,
@@ -556,7 +573,11 @@ def main():
         args.duration,
         n_cpu,
     )
-    hf.create_dataset("labels", data=labels)
+    hf.create_dataset("labels", data=labels[data_patients])
     col_grp.create_dataset("labels", data=labels_cols)
 
+    hf_test.create_dataset("labels", data=labels[test_patients])
+    col_grp_test.create_dataset("labels", data=labels_cols)
+
     hf.close()
+    hf_test.close()

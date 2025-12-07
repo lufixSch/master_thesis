@@ -195,7 +195,7 @@ def train_predictor(
     best_val_loss: tuple[int, float] = (0, math.inf)
 
     loss_titles = list(label_conf.keys())
-    vae_loss_titles = ["VAE Loss", "Reconstruction Loss", "KL Loss"]
+    vae_loss_titles = ["VAE Loss", "Reconstruction Loss", "KL Loss", "Temporal Smoothness"]
     for epoch in range(1, conf.epochs + 1):
         ## Training phase
         predictor.train()
@@ -217,7 +217,7 @@ def train_predictor(
 
             # Calculate loss
             total_loss, *vae_losses, losses = predictor.loss(
-                x, x_hat, z_dist, logits, y, s
+                x, x_hat, z_dist, z, logits, y, s
             )
 
             optimizer.zero_grad()
