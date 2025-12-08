@@ -56,8 +56,9 @@ def display_vae(
     mortality_clim = np.min(mortality_rate), np.max(mortality_rate)
     apache_clim = np.min(apache_score), np.max(apache_score)
 
-    pca_embeddings, pca = latent_space_pca(z_flat.numpy(), mortality_rate)
-    pca_xlim, pca_ylim = plt.xlim(), plt.ylim()
+    pca_embeddings, pca, pca_limits = latent_space_pca(
+        z_flat.numpy(), mortality_rate, components=4
+    )
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()
 
@@ -106,10 +107,9 @@ def display_vae(
                 mortality_rate,
                 title=f"PCA Latent Space - {i}{pat_title}",
                 connect=True,
+                clim=mortality_clim,
+                nlim=pca_limits,
             )
-            plt.xlim(pca_xlim)
-            plt.ylim(pca_ylim)
-            plt.clim(*mortality_clim)
             savefig(save_dir / f"latent_space_pca_{i}{pat_postfix}.pdf")
             plt.clf()
 
@@ -118,10 +118,9 @@ def display_vae(
                 apache_score,
                 title=f"PCA Latent Space - {i}{pat_title} (APACHE)",
                 connect=True,
+                clim=apache_clim,
+                nlim=pca_limits,
             )
-            plt.xlim(pca_xlim)
-            plt.ylim(pca_ylim)
-            plt.clim(*apache_clim)
             savefig(save_dir / f"latent_space_pca_apache_{i}{pat_postfix}.pdf")
             plt.clf()
 
