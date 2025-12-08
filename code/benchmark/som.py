@@ -320,8 +320,9 @@ def main():
         if args.vae
         else model_dir / "vae_training_config.json"
     )
-    vae_conf = VaeTrainingConfig.load(vae_config_path)
-    vae_conf.save(save_dir / "vae_training_config.json", overwrite=True)
+    if vae_config_path.exists():
+        vae_conf = VaeTrainingConfig.load(vae_config_path)
+        vae_conf.save(save_dir / "vae_training_config.json", overwrite=True)
 
     # Torch configuration
     torch_deterministic(conf.random_seed)

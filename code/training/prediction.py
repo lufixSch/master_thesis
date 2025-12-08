@@ -284,7 +284,7 @@ def train_predictor(
 
                 # Calculate loss
                 total_loss, *vae_losses, losses = predictor.loss(
-                    x, x_hat, z_dist, logits, y, s
+                    x, x_hat, z_dist, z, logits, y, s
                 )
 
                 total_loss_sum += total_loss.item()
