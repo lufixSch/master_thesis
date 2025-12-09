@@ -1,7 +1,10 @@
+from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Literal, Self
-from torch import nn
+from typing import Any, Literal, Self, TypeAlias
+from torch import Tensor, nn
 import torch
+
+NormVariant: TypeAlias = Literal["batch", "layer"]
 
 
 class Model(nn.Module):
@@ -88,3 +91,46 @@ class Model(nn.Module):
             current_dim = dim
 
         return nn.Sequential(*layers), current_dim
+
+
+class ModelBlock(nn.Module, ABC):
+    """Base class for a single block in a Model"""
+
+    def __init__(
+        self,
+        in_dim: int,
+        out_dim: int,
+        dropout: float | None = None,
+        norm: NormVariant | None = None,
+        residual_con: bool = False,
+        **kwargs,
+    ) -> None:
+        super().__init__()
+
+        self.Norm = (
+            nn.BatchNorm1d
+            if norm == "batch"
+            else nn.LayerNorm
+            if norm == "layer"
+            else None
+        )
+
+        self.residual_con = residual_con
+        if residual_con:
+            self.downsample = nn.Linear(in_dim, out_dim)
+            self.final_activation = nn.LeakyReLU()
+
+    @abstractmethod
+    def _forward(self, x: Tensor) -> Tensor:
+        """Forward pass through the block implemented by subclasses"""
+
+    def forward(self, x: Tensor) -> Tensor:
+        """Forward pass through the block"""
+
+        out = self._forward(x)
+
+        if self.residual_con:
+            res = self.downsample(x)
+            return self.final_activation(out + res)
+
+        return out

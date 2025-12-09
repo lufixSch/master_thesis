@@ -19,6 +19,7 @@ from .encoder_decoder import (
     HybridRnnEncoderDecoder,
     EncoderDecoder,
 )
+from .tcm import TCMEncoderDecoder
 from .prediction import MultiVariablePredictor, Classifier, Predictor, Regressor
 
 from .distributions import IndependentNormal
@@ -35,6 +36,7 @@ __all__ = [
     "RnnEncoderDecoder",
     "MultimodalLstmEncoderDecoder",
     "HybridRnnEncoderDecoder",
+    "TCMEncoderDecoder",
     "EncoderDecoder",
     "SOM",
     "SOMKernel",

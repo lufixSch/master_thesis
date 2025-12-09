@@ -178,7 +178,7 @@ def model_specific(parser: ArgumentParser):
         type=int,
         nargs="+",
         default=[500, 500, 2000],
-        help="[FCNN] Dimensions of the hidden layers in the VAE",
+        help="[FCNN, TCM] Dimensions of the hidden layers in the VAE",
     )
 
     # RNN Specific
@@ -197,7 +197,7 @@ def model_specific(parser: ArgumentParser):
     parser.add_argument(
         "--skip-connections",
         action="store_true",
-        help="[(Hybrid) RNN] Use skip connections",
+        help="[(Hybrid) RNN, TCM] Use skip connections",
     )
     parser.add_argument(
         "--num-layers", type=int, default=3, help="[RNN] Number of layers to use"
@@ -219,4 +219,12 @@ def model_specific(parser: ArgumentParser):
         nargs="+",
         default=[2000],
         help="[Hybrid RNN] Dimensions of the hidden layers in the feed-forward block",
+    )
+
+    # TCM Specific
+    parser.add_argument(
+        "--kernel-size",
+        type=int,
+        default=4,
+        help="[TCM] Size of the kernel for the convolutional layers",
     )

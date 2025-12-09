@@ -29,6 +29,7 @@ from ..models import (
     EncoderDecoder,
     FCNNEncoderDecoder,
     RnnEncoderDecoder,
+    TCMEncoderDecoder,
     MultimodalLstmEncoderDecoder,
     HybridRnnEncoderDecoder,
 )
@@ -119,6 +120,12 @@ def get_type_specific_args(args: Namespace) -> dict[str, Any]:
             "rnn_type": args.rnn_type,
             "hidden_dim": args.hidden_dim,
             "proj_dims": args.proj_dims,
+            "skip_con": args.skip_connections,
+        }
+    if args.type == TCMEncoderDecoder.__name__:
+        return {
+            "layer_dims": args.layer_dims,
+            "kernel_size": args.kernel_size,
             "skip_con": args.skip_connections,
         }
 
@@ -512,6 +519,12 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
             "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
             "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
             "proj_dims": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
+            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
+        }
+    if args.type == TCMEncoderDecoder.__name__:
+        return {
+            "layer_dims": suggest_layer_dims("layer_dims", 1, 5, 100, 1000, trial),
+            "kernel_size": trial.suggest_int("num_layers", 2, 20),
             "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
 

@@ -239,7 +239,7 @@ class RnnEncoderDecoder(EncoderDecoder):
             num_layers (int): Number of RNN layers.
             dropout (float): Dropout factor for the encoder.
             norm ("batch" | "layer" | None): Optionally add layer- or batchnorm to encoder (Default: None).
-            skip_con (bool): Whether to use skip connections or not.
+            skip_con (bool): Whether to use residual connections for each block or not.
             conditional_dims (list[int]): A list of dimensions for the hidden layers of the conditional projection.
         """
         super(RnnEncoderDecoder, self).__init__()
@@ -791,3 +791,5 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
             "skip_con": self.skip_con,
             "norm": self.norm,
         }
+
+
