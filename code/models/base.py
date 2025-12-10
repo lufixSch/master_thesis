@@ -112,12 +112,16 @@ class ModelBlock(nn.Module, ABC):
             if norm == "batch"
             else nn.LayerNorm
             if norm == "layer"
-            else None
+            else nn.Identity
         )
+
+        self.Dropout = nn.Dropout if dropout else nn.Identity
 
         self.residual_con = residual_con
         if residual_con:
-            self.downsample = nn.Linear(in_dim, out_dim)
+            self.downsample = (
+                nn.Linear(in_dim, out_dim) if in_dim != out_dim else nn.Identity()
+            )
             self.final_activation = nn.LeakyReLU()
 
     @abstractmethod

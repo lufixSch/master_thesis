@@ -192,7 +192,7 @@ def model_specific(parser: ArgumentParser):
         "--hidden-dim",
         type=int,
         default=800,
-        help="[(Hybrid) RNN] Dimension of the hidden staten in the RNN layers",
+        help="[(Hybrid) RNN, RetNet] Dimension of the hidden staten in the RNN layers",
     )
     parser.add_argument(
         "--skip-connections",
@@ -201,6 +201,14 @@ def model_specific(parser: ArgumentParser):
     )
     parser.add_argument(
         "--num-layers", type=int, default=3, help="[RNN] Number of layers to use"
+    )
+
+    # RetNet
+    parser.add_argument(
+        "--num-heads",
+        type=int,
+        default=5,
+        help="[RetNet] Number of heads for Multi-Scale Retention",
     )
 
     # Multimodal LSTM Specific
@@ -218,7 +226,7 @@ def model_specific(parser: ArgumentParser):
         type=int,
         nargs="+",
         default=[2000],
-        help="[Hybrid RNN] Dimensions of the hidden layers in the feed-forward block",
+        help="[Hybrid RNN, RetNet] Dimensions of the hidden layers in the feed-forward block",
     )
 
     # TCM Specific

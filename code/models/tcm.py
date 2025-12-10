@@ -24,16 +24,12 @@ class TCMBlock(ModelBlock):
         self.conv1 = nn.Conv1d(in_dim, out_dim, kernel_size, padding=padding)
         self.conv2 = nn.Conv1d(out_dim, out_dim, kernel_size, padding=padding)
 
-        self.activation1 = nn.Sequential(nn.LeakyReLU())
-        self.activation2 = nn.Sequential(nn.LeakyReLU())
-
-        if self.Norm:
-            self.activation1.append(self.Norm(out_dim))
-            self.activation1.append(self.Norm(out_dim))
-
-        if dropout:
-            self.activation1.append(nn.Dropout(dropout))
-            self.activation1.append(nn.Dropout(dropout))
+        self.activation1 = nn.Sequential(
+            nn.LeakyReLU(), self.Norm(out_dim), self.Dropout(dropout)
+        )
+        self.activation2 = nn.Sequential(
+            nn.LeakyReLU(), self.Norm(out_dim), self.Dropout(dropout)
+        )
 
     def _forward(self, x):
         x = x.transpose(1, 2)  # Reshape for conv1d: (batch, channels, length)
@@ -69,16 +65,12 @@ class TCMTransposeBlock(ModelBlock):
         self.conv1 = nn.ConvTranspose1d(in_dim, out_dim, kernel_size, padding=padding)
         self.conv2 = nn.ConvTranspose1d(out_dim, out_dim, kernel_size, padding=padding)
 
-        self.activation1 = nn.Sequential(nn.LeakyReLU())
-        self.activation2 = nn.Sequential(nn.LeakyReLU())
-
-        if self.Norm:
-            self.activation1.append(self.Norm(out_dim))
-            self.activation1.append(self.Norm(out_dim))
-
-        if dropout:
-            self.activation1.append(nn.Dropout(dropout))
-            self.activation1.append(nn.Dropout(dropout))
+        self.activation1 = nn.Sequential(
+            nn.LeakyReLU(), self.Dropout(dropout), self.Norm(out_dim), 
+        )
+        self.activation2 = nn.Sequential(
+            nn.LeakyReLU(), self.Dropout(dropout), self.Norm(out_dim)
+        )
 
     def _forward(self, x):
         x = x.transpose(1, 2)  # Reshape for conv1d: (batch, channels, length)

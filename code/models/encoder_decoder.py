@@ -254,6 +254,7 @@ class RnnEncoderDecoder(EncoderDecoder):
         self.dropout = dropout
         self.norm_type = norm
         self.skip_con = skip_con
+        self.conditional_dims = conditional_dims
 
         RNN = (
             nn.LSTM
@@ -378,6 +379,7 @@ class RnnEncoderDecoder(EncoderDecoder):
             "dropout": self.dropout,
             "norm": self.norm_type,
             "skip_con": self.skip_con,
+            "conditional_dims": self.conditional_dims,
         }
 
 
@@ -588,6 +590,7 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
         self.dropout = dropout
         self.skip_con = skip_con
         self.norm = norm
+        self.conditional_dims = conditional_dims
 
         RNN = (
             nn.LSTM
@@ -790,6 +793,5 @@ class HybridRnnEncoderDecoder(EncoderDecoder):
             "dropout": self.dropout,
             "skip_con": self.skip_con,
             "norm": self.norm,
+            "conditional_dims": self.conditional_dims,
         }
-
-

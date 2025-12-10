@@ -20,6 +20,7 @@ from .encoder_decoder import (
     EncoderDecoder,
 )
 from .tcm import TCMEncoderDecoder
+from .retnet import RetNetEncoderDecoder
 from .prediction import MultiVariablePredictor, Classifier, Predictor, Regressor
 
 from .distributions import IndependentNormal
@@ -37,6 +38,7 @@ __all__ = [
     "MultimodalLstmEncoderDecoder",
     "HybridRnnEncoderDecoder",
     "TCMEncoderDecoder",
+    "RetNetEncoderDecoder",
     "EncoderDecoder",
     "SOM",
     "SOMKernel",

@@ -30,6 +30,7 @@ from ..models import (
     FCNNEncoderDecoder,
     RnnEncoderDecoder,
     TCMEncoderDecoder,
+    RetNetEncoderDecoder,
     MultimodalLstmEncoderDecoder,
     HybridRnnEncoderDecoder,
 )
@@ -127,6 +128,13 @@ def get_type_specific_args(args: Namespace) -> dict[str, Any]:
             "layer_dims": args.layer_dims,
             "kernel_size": args.kernel_size,
             "skip_con": args.skip_connections,
+        }
+    if args.type == RetNetEncoderDecoder.__name__:
+        return {
+            "hidden_dim": args.hidden_dim,
+            "proj_dims": args.proj_dims,
+            "skip_con": args.skip_connections,
+            "heads": args.num_heads,
         }
 
     raise ValueError(f"Unknown EncoderDecoder: {args.type}")
