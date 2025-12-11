@@ -14,11 +14,10 @@ from .som import SOM, SOMKernel, PlusKernel, SquareKernel, GaussianKernel, PSOM
 from .dpsom import DPSOM
 from .encoder_decoder import (
     FCNNEncoderDecoder,
-    RnnEncoderDecoder,
     MultimodalLstmEncoderDecoder,
-    HybridRnnEncoderDecoder,
     EncoderDecoder,
 )
+from .rnn import RnnEncoderDecoder, RnnFormerEncoderDecoder
 from .tcm import TCMEncoderDecoder
 from .retnet import RetNetEncoderDecoder
 from .prediction import MultiVariablePredictor, Classifier, Predictor, Regressor
@@ -36,7 +35,7 @@ __all__ = [
     "FCNNEncoderDecoder",
     "RnnEncoderDecoder",
     "MultimodalLstmEncoderDecoder",
-    "HybridRnnEncoderDecoder",
+    "RnnFormerEncoderDecoder",
     "TCMEncoderDecoder",
     "RetNetEncoderDecoder",
     "EncoderDecoder",

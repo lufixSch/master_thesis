@@ -125,13 +125,13 @@ class ModelBlock(nn.Module, ABC):
             self.final_activation = nn.LeakyReLU()
 
     @abstractmethod
-    def _forward(self, x: Tensor) -> Tensor:
+    def _forward(self, x: Tensor, *args, **kwargs) -> Tensor:
         """Forward pass through the block implemented by subclasses"""
 
-    def forward(self, x: Tensor) -> Tensor:
+    def forward(self, x: Tensor, *args) -> Tensor:
         """Forward pass through the block"""
 
-        out = self._forward(x)
+        out = self._forward(x, *args)
 
         if self.residual_con:
             res = self.downsample(x)

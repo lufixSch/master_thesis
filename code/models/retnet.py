@@ -154,7 +154,7 @@ class RetNetBlock(ModelBlock):
                 else nn.Identity()
             )
 
-        self.ret = nn.Sequential(MultiScaleRetention(hidden_dim, heads, double_v_dim))
+        self.ret = MultiScaleRetention(hidden_dim, heads, double_v_dim)
         self.proj = nn.Sequential(
             nn.Linear(hidden_dim, proj_dim),
             nn.GELU(),
@@ -165,7 +165,7 @@ class RetNetBlock(ModelBlock):
         self.norm1 = self.Norm(hidden_dim)
         self.norm2 = self.Norm(out_dim)
 
-    def _forward(self, x: Tensor) -> Tensor:
+    def _forward(self, x: Tensor, *_) -> Tensor:
         x = self.in_proj(x)
 
         y = self.ret(self.norm1(x))

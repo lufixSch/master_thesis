@@ -32,7 +32,7 @@ from ..models import (
     TCMEncoderDecoder,
     RetNetEncoderDecoder,
     MultimodalLstmEncoderDecoder,
-    HybridRnnEncoderDecoder,
+    RnnFormerEncoderDecoder,
 )
 from ..const import MODEL_DIR, LOG_DIR
 
@@ -116,7 +116,7 @@ def get_type_specific_args(args: Namespace) -> dict[str, Any]:
             "static_layers": args.static_layers,
             "skip_con": args.skip_connections,
         }
-    if args.type == HybridRnnEncoderDecoder.__name__:
+    if args.type == RnnFormerEncoderDecoder.__name__:
         return {
             "rnn_type": args.rnn_type,
             "hidden_dim": args.hidden_dim,
@@ -522,7 +522,7 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
             "static_layers": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
             "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
-    if args.type == HybridRnnEncoderDecoder.__name__:
+    if args.type == RnnFormerEncoderDecoder.__name__:
         return {
             "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
             "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
