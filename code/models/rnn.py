@@ -1,13 +1,13 @@
 from typing import Literal, TypeAlias
 
 from torch import Tensor, nn
-from .base import ModelBlock, NormVariant
+from .base import ResidualBlock, NormVariant
 from .encoder_decoder import EncoderDecoder
 
 RNNVariant: TypeAlias = Literal["lstm", "rnn", "gru"]
 
 
-class RnnBlock(ModelBlock):
+class RnnBlock(ResidualBlock):
     """Single RNN Block"""
 
     def __init__(
@@ -48,7 +48,7 @@ class RnnBlock(ModelBlock):
         return self.out_proj(self.norm(y))
 
 
-class RnnFormerBlock(ModelBlock):
+class RnnFormerBlock(ResidualBlock):
     """Transformer like block using an RNN instead of Attention"""
 
     def __init__(
@@ -107,7 +107,7 @@ class RnnFormerBlock(ModelBlock):
         self.norm1 = self.Norm(hidden_dim)
         self.norm2 = self.Norm(out_dim)
 
-    def _forward(self, x: Tensor, h: Tensor | None) -> Tensor:
+    def _forward(self, x: Tensor, h: tuple[Tensor, Tensor] | Tensor | None) -> Tensor:
         x = self.in_proj(x)
 
         y, _ = self.rnn(self.norm1(x), h)
@@ -233,11 +233,11 @@ class RnnEncoderDecoder(EncoderDecoder):
 
         if self.rnn_type == "lstm":
             return (
-                c[:, : self.hidden_dim].unsqueeze(0),  # h_0
-                c[:, self.hidden_dim :].unsqueeze(0),  # c_0
+                c[:, : self.hidden_dim].unsqueeze(0).contiguous(),  # h_0
+                c[:, self.hidden_dim :].unsqueeze(0).contiguous(),  # c_0
             )
 
-        return c.unsqueeze(0)  # h_0
+        return c.unsqueeze(0).contiguous()  # h_0
 
     def encode(
         self, x: Tensor, s: Tensor | None = None, c: Tensor | None = None

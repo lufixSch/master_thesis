@@ -3,7 +3,7 @@ from torch import Tensor, nn
 import torch
 
 
-from .base import ModelBlock, NormVariant
+from .base import ResidualBlock, NormVariant
 from .encoder_decoder import EncoderDecoder
 from .xpos import XPOS
 
@@ -119,7 +119,7 @@ class MultiScaleRetention(nn.Module):
         return (self.swish(x @ self.W_G) * y) @ self.W_O
 
 
-class RetNetBlock(ModelBlock):
+class RetNetBlock(ResidualBlock):
     """Single RetNet block"""
 
     def __init__(

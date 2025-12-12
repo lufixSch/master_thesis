@@ -93,17 +93,13 @@ class Model(nn.Module):
         return nn.Sequential(*layers), current_dim
 
 
-class ModelBlock(nn.Module, ABC):
+class ModelBlock(nn.Module):
     """Base class for a single block in a Model"""
 
     def __init__(
         self,
-        in_dim: int,
-        out_dim: int,
         dropout: float | None = None,
         norm: NormVariant | None = None,
-        residual_con: bool = False,
-        **kwargs,
     ) -> None:
         super().__init__()
 
@@ -117,6 +113,20 @@ class ModelBlock(nn.Module, ABC):
 
         self.Dropout = nn.Dropout if dropout else nn.Identity
 
+
+class ResidualBlock(ModelBlock, ABC):
+    """Base class for a single block in a Model with optional residual connection"""
+
+    def __init__(
+        self,
+        in_dim: int,
+        out_dim: int,
+        dropout: float | None = None,
+        norm: NormVariant | None = None,
+        residual_con: bool = False,
+    ) -> None:
+        super().__init__(dropout, norm)
+
         self.residual_con = residual_con
         if residual_con:
             self.downsample = (
@@ -128,10 +138,10 @@ class ModelBlock(nn.Module, ABC):
     def _forward(self, x: Tensor, *args, **kwargs) -> Tensor:
         """Forward pass through the block implemented by subclasses"""
 
-    def forward(self, x: Tensor, *args) -> Tensor:
+    def forward(self, x: Tensor, *args, **kwargs) -> Tensor:
         """Forward pass through the block"""
 
-        out = self._forward(x, *args)
+        out = self._forward(x, *args, **kwargs)
 
         if self.residual_con:
             res = self.downsample(x)

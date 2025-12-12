@@ -1,10 +1,10 @@
 from torch import nn
 import torch
-from .base import ModelBlock, NormVariant
+from .base import ResidualBlock, NormVariant
 from .encoder_decoder import EncoderDecoder
 
 
-class TCMBlock(ModelBlock):
+class TCMBlock(ResidualBlock):
     """Temporal Convolution Block"""
 
     def __init__(
@@ -45,7 +45,7 @@ class TCMBlock(ModelBlock):
         return self.activation2(y)
 
 
-class TCMTransposeBlock(ModelBlock):
+class TCMTransposeBlock(ResidualBlock):
     """Temporal Convolution Block for the decoder"""
 
     def __init__(
