@@ -325,7 +325,7 @@ def main():
         vae_conf.save(save_dir / "vae_training_config.json", overwrite=True)
 
     # Torch configuration
-    torch_deterministic(conf.random_seed)
+    data_generator = torch_deterministic(conf.random_seed)
     rng = np.random.RandomState(
         args.seed or conf.random_seed % (2**32)
     )  # limit seed to np maximum
@@ -335,7 +335,7 @@ def main():
     # Workaround to get the same train/val data as in training
     data = eICUDataset(args.train_data)
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
+        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
     train_subset = train_subset.indices
     val_subset = val_subset.indices

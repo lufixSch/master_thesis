@@ -37,7 +37,7 @@ def display_vae(
 
     ## Reconstruction Error
     z = model.encode(input, input_static).mean
-    x_hat = model.decode(z).mean
+    x_hat = model.decode(z, input_static).mean
 
     mean_predictor = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
     reconstruction_error(
@@ -201,7 +201,7 @@ def main():
     print("Loading Data...")
     data = eICUDataset(args.train_data)
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
+        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
     train_subset = train_subset.indices
     val_subset = val_subset.indices

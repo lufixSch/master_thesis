@@ -60,13 +60,13 @@ def main():
     conf.save(save_dir / "training_config.json", overwrite=True)
 
     # Torch configuration
-    torch_deterministic(conf.random_seed)
+    data_generator = torch_deterministic(conf.random_seed)
 
     print("Loading Data...")
     # Workaround to get the same train/val data as in training
     data = eICUDataset(args.data)
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
+        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
     train_subset = train_subset.indices
     val_subset = val_subset.indices

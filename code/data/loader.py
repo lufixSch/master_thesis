@@ -14,7 +14,7 @@ class eICUDataset(Dataset):
 
     def __init__(
         self,
-        path: Path = DATA_DIR / "eicu" / "preprocessed" / "data.h5",
+        path: Path = DATA_DIR / "eicu" / "processed" / "data.h5",
         n_patients: int | None = None,
         n_samples: int | None = None,
         clamp: bool = False,
