@@ -26,6 +26,10 @@ def reconstruction_error(
     plt.ylabel("Mean Error over all Features")
     plt.xticks([1, 2], ["Reconstruction Error", "Mean Prediction Error"])
     plt.grid(True)
+
+    ylim = plt.ylim()
+    plt.ylim(0, ylim[1])
+
     plt.tight_layout()
 
 
