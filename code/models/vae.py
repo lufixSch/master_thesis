@@ -9,6 +9,7 @@ from .distributions import IndependentNormal
 from .base import Model
 from .losses import temporal_smoothness_loss
 from .encoder_decoder import EncoderDecoder
+from .grn import GRN
 
 
 class VAE(Model):
@@ -403,7 +404,7 @@ class MultimodalProbVAE(ProbVAE):
         h = self.base.encode(x, s)
         return self._model_latent_distribution(h)
 
-    def decode(self, z: Tensor) -> IndependentNormal:
+    def decode(self, z: Tensor, *_, **__) -> IndependentNormal:
         """Decoder that models the likelihood of different inputs given the latent embedding as a multivariate independant normal distribution.
 
         Returns:
@@ -495,6 +496,22 @@ class MultimodalProbVAE(ProbVAE):
 class ConditionalProbVae(MultimodalProbVAE):
     """Uses static data added to the timeseries data as conditional to model latent space"""
 
+    def __init__(
+        self,
+        base: EncoderDecoder,
+        kl_weight: float,
+        ts_weight: float,
+        device: str = "cpu",
+    ) -> None:
+        super().__init__(base, kl_weight, ts_weight, device)
+
+        self.grn = GRN(
+            base.input_channels,
+            base.input_channels_static,
+            dropout=self.base.dropout,
+            norm="layer",
+        )
+
     def encode(self, x: Tensor, s: Tensor) -> IndependentNormal:
         """Encode the input values
 
@@ -503,11 +520,14 @@ class ConditionalProbVae(MultimodalProbVAE):
         """
 
         c = self.base.embedd_cond(s)
+        x_gated = self.grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
+
         h = self.base.encode(x, s, c)
         return self._model_latent_distribution(h)
 
-    def decode(self, z: Tensor) -> IndependentNormal:
-        hx, hs = self.base.decode(z)
+    def decode(self, z: Tensor, s: Tensor | None) -> IndependentNormal:
+        c = self.base.embedd_cond(s) if s is not None else None
+        hx, hs = self.base.decode(z, c)
 
         return self._model_decoder_distribution(
             hx,
@@ -530,12 +550,12 @@ class ConditionalProbVae(MultimodalProbVAE):
         Returns:
             Tuple[IndependentNormal, IndependentNormal, torch.Tensor]: A tuple containing:
                 - Distribution modeling the timeseries reconstruction space given the latent representation
-                - Distribution modeling the static reconstruction space given the latent representation
                 - Distribution modeling the latent space given the input
                 - Sampled latent space tensor.
         """
 
         c = self.base.embedd_cond(s)
+        x_gated = self.grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
 
         h = self.base.encode(x, s, c)
         z = self._model_latent_distribution(h)

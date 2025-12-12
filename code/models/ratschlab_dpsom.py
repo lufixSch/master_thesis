@@ -12,7 +12,7 @@ import torch.nn.functional as F
 
 from ..const import EPSILON
 from .vae import ProbVAE
-from .encoder_decoder import FCNNEncoderDecoder
+from .fcnn import FCNNEncoderDecoder
 from .base import Model
 from .distributions import IndependentNormal
 

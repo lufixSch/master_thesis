@@ -47,6 +47,8 @@ class VaeTrainingConfig(TrainingConfig):
     decay_factor: float
     decay_steps: int
 
+    skip_connections: bool
+
     kl_weight: float
     kl_weight_max: float
     kl_anneal_time: int
@@ -107,33 +109,28 @@ def get_type_specific_args(args: Namespace) -> dict[str, Any]:
             "rnn_type": args.rnn_type,
             "hidden_dim": args.hidden_dim,
             "num_layers": args.num_layers,
-            "skip_con": args.skip_connections,
         }
     if args.type == MultimodalLstmEncoderDecoder.__name__:
         return {
             "hidden_dim": args.hidden_dim,
             "num_layers": args.num_layers,
             "static_layers": args.static_layers,
-            "skip_con": args.skip_connections,
         }
     if args.type == RnnFormerEncoderDecoder.__name__:
         return {
             "rnn_type": args.rnn_type,
             "hidden_dim": args.hidden_dim,
             "proj_dims": args.proj_dims,
-            "skip_con": args.skip_connections,
         }
     if args.type == TCMEncoderDecoder.__name__:
         return {
             "layer_dims": args.layer_dims,
             "kernel_size": args.kernel_size,
-            "skip_con": args.skip_connections,
         }
     if args.type == RetNetEncoderDecoder.__name__:
         return {
             "hidden_dim": args.hidden_dim,
             "proj_dims": args.proj_dims,
-            "skip_con": args.skip_connections,
             "heads": args.num_heads,
         }
 
@@ -203,6 +200,7 @@ def train_vae(
             dropout=conf.dropout,
             norm=conf.norm,
             conditional_dims=conf.conditional_layers,
+            skip_con=conf.skip_connections,
             **conf.type_specific,
         )
 
@@ -434,6 +432,7 @@ def main():
             learning_rate=args.learning_rate,
             decay_factor=args.decay_factor,
             decay_steps=args.decay_steps,
+            skip_connections=args.skip_connections,
             kl_weight=args.kl_weight,
             kl_weight_max=args.kl_weight_max,
             kl_anneal_time=args.kl_anneal_time,
@@ -513,27 +512,23 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
             "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
             "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
             "num_layers": trial.suggest_int("num_layers", 1, 5),
-            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
     if args.type == MultimodalLstmEncoderDecoder.__name__:
         return {
             "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
             "num_layers": trial.suggest_int("num_layers", 1, 5),
             "static_layers": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
-            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
     if args.type == RnnFormerEncoderDecoder.__name__:
         return {
             "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
             "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
             "proj_dims": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
-            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
     if args.type == TCMEncoderDecoder.__name__:
         return {
             "layer_dims": suggest_layer_dims("layer_dims", 1, 5, 100, 1000, trial),
             "kernel_size": trial.suggest_int("num_layers", 2, 20),
-            "skip_con": trial.suggest_categorical("skip_con", [True, False]),
         }
 
     raise ValueError(f"Unknown EncoderDecoder: {args.type}")
@@ -582,6 +577,9 @@ def tune():
             learning_rate=trial.suggest_float("learning_rate", 1e-5, 3e-3),
             decay_factor=trial.suggest_float("decay_factor", 0.9, 1.0),
             decay_steps=trial.suggest_int("decay_steps", 1, 20),
+            skip_connections=trial.suggest_categorical(
+                "skip_connections", [True, False]
+            ),
             kl_weight=trial.suggest_float("kl_weight", 0, 1e-2),
             kl_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),
             kl_anneal_time=trial.suggest_int("kl_anneal_time", 50, 800),

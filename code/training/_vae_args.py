@@ -102,6 +102,12 @@ def hyperparameters(parser: ArgumentParser):
     )
 
     parser.add_argument(
+        "--skip-connections",
+        action="store_true",
+        help="Use residual connections",
+    )
+
+    parser.add_argument(
         "--kl-weight",
         type=float,
         default=1e-7,
@@ -193,11 +199,6 @@ def model_specific(parser: ArgumentParser):
         type=int,
         default=800,
         help="[(Hybrid) RNN, RetNet] Dimension of the hidden staten in the RNN layers",
-    )
-    parser.add_argument(
-        "--skip-connections",
-        action="store_true",
-        help="[(Hybrid) RNN, TCM] Use skip connections",
     )
     parser.add_argument(
         "--num-layers", type=int, default=3, help="[RNN] Number of layers to use"

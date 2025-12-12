@@ -16,7 +16,7 @@ from tqdm import tqdm
 from ..data import eICUDataset
 from ..models import MultiVariablePredictor, Classifier, Regressor, Predictor, ProbVAE
 from ..const import LOG_DIR, MODEL_DIR
-from .util import TrainingConfig, grad_norm
+from .util import TrainingConfig, grad_norm, torch_deterministic
 from .vae import LinearKLScheduler
 from . import _prediction_args as cli_args
 
@@ -420,14 +420,17 @@ def main():
     print("-" * 30 + "\n")
 
     ## Torch Config
-    torch.manual_seed(conf.random_seed)
+    data_generator = torch_deterministic(args.seed)
+
+    if args.debug:
+        torch.autograd.set_detect_anomaly(True)
 
     ## Load and preprocess data
     print("Loading Data...")
 
     data = eICUDataset(args.data)
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
+        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
 
     train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
@@ -494,7 +497,7 @@ def tune():
     print("-" * 30 + "\n")
 
     ## Torch Config
-    torch.manual_seed(args.seed)
+    data_generator = torch_deterministic(args.seed)
 
     if args.debug:
         torch.autograd.set_detect_anomaly(True)
@@ -504,7 +507,7 @@ def tune():
 
     data = eICUDataset(args.data)
     train_subset, val_subset = random_split(
-        data, lengths=[args.train_split, 1 - args.train_split]
+        data, lengths=[args.train_split, 1 - args.train_split], generator=data_generator
     )
 
     # Setup Parameter Tuning

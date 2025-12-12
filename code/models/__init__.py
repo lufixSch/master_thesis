@@ -13,10 +13,10 @@ from .vae import (
 from .som import SOM, SOMKernel, PlusKernel, SquareKernel, GaussianKernel, PSOM
 from .dpsom import DPSOM
 from .encoder_decoder import (
-    FCNNEncoderDecoder,
     MultimodalLstmEncoderDecoder,
     EncoderDecoder,
 )
+from .fcnn import FCNNEncoderDecoder
 from .rnn import RnnEncoderDecoder, RnnFormerEncoderDecoder
 from .tcm import TCMEncoderDecoder
 from .retnet import RetNetEncoderDecoder

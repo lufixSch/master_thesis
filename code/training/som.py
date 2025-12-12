@@ -15,7 +15,7 @@ from ..data import eICUDataset
 from ..models import SOM, SOMKernel, GaussianKernel, PlusKernel, SquareKernel, ProbVAE
 from ..const import LOG_DIR
 from ..benchmark import som_purity, som_nmi
-from .util import TrainingConfig, grad_norm
+from .util import TrainingConfig, grad_norm, torch_deterministic
 from .vae import VaeTrainingConfig
 from . import _som_args as cli_args
 
@@ -275,15 +275,17 @@ def main():
     print("-" * 30 + "\n")
 
     ## Torch Config
-    torch.manual_seed(conf.random_seed)
-    torch.cuda.manual_seed_all(conf.random_seed)
+    data_generator = torch_deterministic(conf.random_seed)
+
+    if args.debug:
+        torch.autograd.set_detect_anomaly(True)
 
     ## Load and preprocess data
     print("Loading Data...")
 
     data = eICUDataset(args.data)
     train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
+        data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
 
     train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
