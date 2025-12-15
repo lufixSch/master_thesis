@@ -60,6 +60,12 @@ def default(parser: ArgumentParser):
         help="Use Conditional VAE architecture",
     )
     parser.add_argument(
+        "--gated",
+        action="store_true",
+        help="Use gated input to VAE encoder and decoder (Only works when `--conditional` is set)",
+    )
+
+    parser.add_argument(
         "--no-static",
         action="store_true",
         help="Don't use static data when training the VAE",

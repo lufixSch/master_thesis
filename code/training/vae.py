@@ -68,6 +68,7 @@ class VaeTrainingConfig(TrainingConfig):
     max_gradient: float | None = None
     norm: Literal["batch", "layer"] | None = None
     conditional: bool = False
+    gated: bool = False
     use_static: bool = True
 
 
@@ -209,11 +210,15 @@ def train_vae(
                 encoder_decoder,
                 kl_weight=conf.kl_weight,
                 ts_weight=conf.ts_weight,
+                gated=conf.gated,
                 device=device,
             ).to(device)
         else:
             assert not conf.conditional, (
                 "Conditional VAE can only be trained if static data is allowed!"
+            )
+            assert not conf.gated, (
+                "Gated Inputs can only be used when Conditional VAE is trained!"
             )
 
             model = ProbVAE(
@@ -421,6 +426,7 @@ def main():
     else:
         conf = VaeTrainingConfig(
             conditional=args.conditional,
+            gated=args.gated,
             use_static=not args.no_static,
             max_gradient=args.max_gradient,
             norm=args.norm,
@@ -600,6 +606,7 @@ def tune():
                 trial.suggest_categorical("norm", ["layer", None]),
             ),
             conditional=args.conditional,
+            gated=args.gated,
             use_static=not args.no_static,
         )
 

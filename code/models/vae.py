@@ -383,6 +383,7 @@ class MultimodalProbVAE(ProbVAE):
         kl_weight: float,
         ts_weight: float,
         device: str = "cpu",
+        **_
     ) -> None:
         super(MultimodalProbVAE, self).__init__(base, kl_weight, ts_weight, device)
 
@@ -501,15 +502,32 @@ class ConditionalProbVae(MultimodalProbVAE):
         base: EncoderDecoder,
         kl_weight: float,
         ts_weight: float,
+        gated: bool = False,
         device: str = "cpu",
     ) -> None:
         super().__init__(base, kl_weight, ts_weight, device)
 
-        self.grn = GRN(
-            base.input_channels,
-            base.input_channels_static,
-            dropout=self.base.dropout,
-            norm="layer",
+        self.gated = gated
+        self.input_grn = (
+            GRN(
+                base.input_channels,
+                base.input_channels_static,
+                dropout=self.base.dropout,
+                norm="layer",
+            )
+            if gated
+            else nn.Identity()
+        )
+
+        self.latent_grn = (
+            GRN(
+                base.latent_dim,
+                base.input_channels_static,
+                dropout=self.base.dropout,
+                norm="layer",
+            )
+            if gated
+            else nn.Identity()
         )
 
     def encode(self, x: Tensor, s: Tensor) -> IndependentNormal:
@@ -520,14 +538,18 @@ class ConditionalProbVae(MultimodalProbVAE):
         """
 
         c = self.base.embedd_cond(s)
-        x_gated = self.grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
+        x_gated = self.input_grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
 
-        h = self.base.encode(x, s, c)
+        h = self.base.encode(x_gated, s, c)
         return self._model_latent_distribution(h)
 
     def decode(self, z: Tensor, s: Tensor | None) -> IndependentNormal:
         c = self.base.embedd_cond(s) if s is not None else None
-        hx, hs = self.base.decode(z, c)
+        z_gated = self.latent_grn(
+            z, s.unsqueeze(1).repeat(1, z.shape[1], 1) if s is not None else None
+        )
+
+        hx, hs = self.base.decode(z_gated, c)
 
         return self._model_decoder_distribution(
             hx,
@@ -555,14 +577,18 @@ class ConditionalProbVae(MultimodalProbVAE):
         """
 
         c = self.base.embedd_cond(s)
-        x_gated = self.grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
+        x_gated = self.input_grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
 
-        h = self.base.encode(x, s, c)
+        h = self.base.encode(x_gated, s, c)
         z = self._model_latent_distribution(h)
 
         z_sample = z.sample()
 
-        hx, hs = self.base.decode(z_sample, c)
+        z_gated = self.latent_grn(
+            z_sample,
+            s.unsqueeze(1).repeat(1, z_sample.shape[1], 1) if s is not None else None,
+        )
+        hx, hs = self.base.decode(z_gated, c)
 
         x_hat = self._model_decoder_distribution(
             hx,
@@ -582,3 +608,10 @@ class ConditionalProbVae(MultimodalProbVAE):
         # )
 
         return x_hat, z, z_sample
+
+    @property
+    def hyperparameters(self) -> dict[str, Any]:
+        hyp = super().hyperparameters
+        hyp["gated"] = self.gated
+
+        return hyp
