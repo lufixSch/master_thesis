@@ -8,6 +8,8 @@ from .timeseries import (
     timeseries_frequency,
     timeseries_max_missing,
 )
+from .classification import roc_curve, prc_curve
+from .prediction import prediction_error
 
 __all__ = [
     "histograms_with_percentile",
@@ -24,4 +26,7 @@ __all__ = [
     "timeseries_multiple",
     "timeseries_frequency",
     "timeseries_max_missing",
+    "roc_curve",
+    "prc_curve",
+    "prediction_error"
 ]

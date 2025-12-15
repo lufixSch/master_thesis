@@ -20,7 +20,7 @@ def reconstruction_error(
     mean_prediction_error = np.mean(np.square(original - mean), axis=1)
     error = np.column_stack((error, mean_prediction_error))
 
-    # Create box plot of reconstruction error for each dimension
+    # Create box plot of reconstruction error
     plt.boxplot(error, showfliers=False)
     plt.title("Reconstruction Error")
     plt.ylabel("Mean Error over all Features")

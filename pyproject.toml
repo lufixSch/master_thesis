@@ -41,6 +41,7 @@ tune_predictor = "rlhpd.training.prediction:tune"
 benchmark_som = "rlhpd.benchmark.som:main"
 benchmark_vae = "rlhpd.benchmark.vae:main"
 benchmark_dpsom = "rlhpd.benchmark.dpsom:main"
+benchmark_prediction = "rlhpd.benchmark.prediction:main"
 benchmark_ratschlab_dpsom = "rlhpd.benchmark.ratschlab_dpsom:main"
 benchmark_ratschlab_tdpsom = "rlhpd.benchmark.ratschlab_tdpsom:main"
 

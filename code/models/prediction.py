@@ -456,10 +456,13 @@ class MultiVariablePredictor(Model):
         return {
             "vae": self.vae.hyperparameters,
             "predictors": {
-                var_name: predictor.hyperparameters
+                var_name: {
+                    "name": predictor.__class__.__name__,
+                    **predictor.hyperparameters,
+                }
                 for var_name, predictor in self.predictor_items
             },
-            "device": self.device,
+            "theta": self.theta
         }
 
     @classmethod

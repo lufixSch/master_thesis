@@ -2,111 +2,117 @@ from argparse import ArgumentParser
 import json
 from pathlib import Path
 
+from numpy.random import RandomState
 import torch
-from torch.utils.data import DataLoader, random_split
 import numpy as np
 import matplotlib.pyplot as plt
 
 from ..training import torch_deterministic, PredictionTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
-from ..models import MultiVariablePredictor, ProbVAE
-from ..plot import savefig
+from ..models import MultiVariablePredictor, Classifier, Regressor, ProbVAE
+from ..plot import savefig, roc_curve, prc_curve, prediction_error
 
 from .util import savemetrics
-from .clustering import (
-    som_ari,
-    som_nmi,
-    som_ami,
-    som_purity,
-)
 
 
-def display_prediction_performance(
-    name: str,
-    title: str,
-    predictions: dict[str, torch.Tensor],
-    targets: dict[str, torch.Tensor],
-    save_dir: Path,
-):
-    """Display prediction performance metrics for each variable"""
+def calculate_fpr(
+    targets: dict[str, np.ndarray], predictions: dict[str, np.ndarray]
+) -> dict[str, float]:
+    """Calculate false positive rate for each predictor"""
 
-    # Convert to numpy arrays
-    pred_np = {k: v.cpu().numpy() for k, v in predictions.items()}
-    target_np = {k: v.cpu().numpy() for k, v in targets.items()}
+    result = {}
+    for name, target in targets.items():
+        prediction = predictions[name]
+        target = target.reshape(-1)
 
-    # Calculate metrics for each variable
-    metrics = {}
-
-    for var_name in predictions.keys():
-        pred = pred_np[var_name]
-        target = target_np[var_name]
-
-        # Handle different variable types
-        if (
-            var_name.endswith("_6")
-            or var_name.endswith("_12")
-            or var_name.endswith("_24")
-        ):
-            # For time-lagged variables, we need to handle the time dimension
-            # Flatten across time dimension
-            pred_flat = pred.flatten()
-            target_flat = target.flatten()
-        else:
-            # For regular variables, use the full tensor
-            pred_flat = pred
-            target_flat = target
-
-        # For classification variables
-        if var_name in [
-            "mortality",
-            "mortality_6",
-            "mortality_12",
-            "mortality_24",
-            "discharge",
-            "discharge_6",
-            "discharge_12",
-            "discharge_24",
-        ]:
-            # Calculate accuracy
-            accuracy = (pred_flat == target_flat).mean()
-
-            # Calculate ARI, NMI, AMI, Purity
-            ari = som_ari(pred_flat, target_flat, (1, 1))
-            nmi = som_nmi(pred_flat, target_flat, (1, 1))
-            ami = som_ami(pred_flat, target_flat, (1, 1))
-            purity = som_purity(pred_flat, target_flat, (1, 1))
-
-            metrics[var_name] = {
-                "accuracy": accuracy,
-                "ari": ari,
-                "nmi": nmi,
-                "ami": ami,
-                "purity": purity,
-            }
-
+        if max(prediction) > 1:
             print(
-                f"{var_name:15}| Accuracy: {accuracy:.4f}, ARI: {ari:.4f}, NMI: {nmi:.4f}, AMI: {ami:.4f}, Purity: {purity:.4f}"
+                f"WARNING: FPR for multi class labels is currently not supported ({name})"
             )
+            continue
 
-        # For regression variables
-        elif var_name in ["apache", "apache_6", "apache_12", "apache_24"]:
-            # Calculate MSE
-            mse = np.mean((pred_flat - target_flat) ** 2)
+        fp = np.sum((prediction == 1) & (target == 0))
+        tn = np.sum((prediction == 0) & (target == 0))
+        tp = np.sum((prediction == 1) & (target == 1))
+        fn = np.sum((prediction == 0) & (target == 1))
 
-            # Calculate R-squared
-            ss_res = np.sum((target_flat - pred_flat) ** 2)
-            ss_tot = np.sum((target_flat - np.mean(target_flat)) ** 2)
-            r2 = 1 - (ss_res / ss_tot)
+        result[name] = float(fp / (fp + tn)) or 0.0
 
-            metrics[var_name] = {"mse": mse, "r2": r2}
+    return result
 
-            print(f"{var_name:15}| MSE: {mse:.4f}, R²: {r2:.4f}")
 
-    # Save metrics
-    savemetrics(save_dir / "prediction_performance.json", metrics)
+def display_classifier_performance(
+    save_dir: Path,
+    vae: ProbVAE,
+    classifiers: dict[str, Classifier],
+    input: torch.Tensor,
+    input_static: torch.Tensor,
+    targets: dict[str, np.ndarray],
+    rng: RandomState = RandomState(),
+):
+    """Display performance of classifiers"""
 
-    return metrics
+    z = vae.encode(input, input_static).mean
+    prediction_probs = {
+        name: classifier.prob(z) for name, classifier in classifiers.items()
+    }
+    predictions = {
+        name: classifier.predict(z) for name, classifier in classifiers.items()
+    }
+
+    prediction_probs = {
+        k: p.flatten(0, 1).cpu().numpy() for k, p in prediction_probs.items()
+    }
+    predictions = {k: p.flatten(0, 1).cpu().numpy() for k, p in predictions.items()}
+    targets = {k: t for k, t in targets.items() if k in classifiers.keys()}
+
+    roc_score = roc_curve(targets, prediction_probs)
+    savefig(save_dir / "roc_curve.pdf")
+    plt.clf()
+
+    prc_score = prc_curve(targets, prediction_probs)
+    savefig(save_dir / "prc_curve.pdf")
+    plt.clf()
+
+    fpr_score = calculate_fpr(targets, predictions)
+
+    for name in roc_score.keys():
+        print(
+            f"{name:28}| Mean: {targets[name].mean():.4} PRC: {prc_score[name]:.4}, ROC: {roc_score[name]:.4}, FPR: {fpr_score[name]}"
+        )
+    savemetrics(
+        save_dir / "classification_scores.json", {"roc": roc_score, "prc": prc_score}
+    )
+
+
+def display_regressor_performance(
+    save_dir: Path,
+    vae: ProbVAE,
+    regressors: dict[str, Regressor],
+    input: torch.Tensor,
+    input_static: torch.Tensor,
+    targets: dict[str, np.ndarray],
+    rng: RandomState = RandomState(),
+):
+    """Display performance of classifiers"""
+
+    z = vae.encode(input, input_static).mean
+    predictions = {name: regressor.predict(z) for name, regressor in regressors.items()}
+
+    predictions_flat = {
+        k: p.flatten(0, 1).cpu().numpy() for k, p in predictions.items()
+    }
+    predictions = {k: p.cpu().numpy() for k, p in predictions.items()}
+    targets = {k: t for k, t in targets.items() if k in regressors.keys()}
+
+    prediction_mse = prediction_error(targets, predictions_flat)
+    savefig(save_dir / "prediction_error.pdf")
+    plt.clf()
+
+    for name in prediction_mse.keys():
+        print(f"{name:28}| MSE: {prediction_mse[name]:.4}")
+    savemetrics(save_dir / "prediction.json", {"mse": prediction_mse})
 
 
 def main():
@@ -138,7 +144,7 @@ def main():
     parser.add_argument(
         "--data",
         type=Path,
-        default=DATA_DIR / "eicu" / "processed" / "data.h5",
+        default=DATA_DIR / "eicu" / "processed" / "test_data.h5",
         help="Path to the test data.",
     )
     parser.add_argument(
@@ -146,6 +152,11 @@ def main():
         type=Path,
         default=PLOT_DIR / "benchmarks" / "prediction",
         help="Path to the plots directory (Plots will be added to a subdirectory called <name>",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
 
     args = parser.parse_args()
@@ -174,20 +185,21 @@ def main():
 
     # Torch configuration
     torch_deterministic(conf.random_seed)
+    rng = np.random.RandomState(
+        args.seed or conf.random_seed % (2**32)
+    )  # limit seed to np maximum
 
     print("Loading Data...")
 
-    # Workaround to get the same train/val data as in training
-    data = eICUDataset(args.data)
-    train_subset, val_subset = random_split(
-        data, lengths=[conf.train_split, 1 - conf.train_split]
-    )
-    train_subset = train_subset.indices
-    val_subset = val_subset.indices
+    test_data = eICUDataset(args.data)
+    input = test_data._timeseries.to(args.device)
+    input_static = test_data._static.to(args.device)
+    labels = test_data._labels.to(args.device)
 
-    val_input = data._timeseries[val_subset].to(args.device)
-    val_input_static = data._static[val_subset].to(args.device)
-    val_labels = data._labels[val_subset].to(args.device)
+    targets = {
+        k: labels[:, :, slice].flatten(0, 1).cpu().numpy()
+        for k, slice in label_slices.items()
+    }
 
     print("Loading Model...")
     model = (
@@ -199,27 +211,25 @@ def main():
         .to(args.device)
     )
 
-    # Get predictions
     with torch.no_grad():
-        predictions = model.predict(val_input, val_input_static)
-
-        # Split target Tensor into dictionary
-        targets = {
-            k: val_labels[:, :, slice].to(args.device)
-            for k, slice in label_slices.items()
-        }
-
-        # Display performance metrics
-        metrics = display_prediction_performance(
-            name=args.name,
-            title="Prediction Performance",
-            predictions=predictions,
-            targets=targets,
-            save_dir=save_dir,
+        display_classifier_performance(
+            save_dir,
+            model.vae,
+            {k: m for k, m in model.predictor_items if isinstance(m, Classifier)},
+            input,
+            input_static,
+            targets,
+            rng,
         )
-
-        # Save metrics
-        savemetrics(save_dir / "prediction_performance.json", metrics)
+        display_regressor_performance(
+            save_dir,
+            model.vae,
+            {k: m for k, m in model.predictor_items if isinstance(m, Regressor)},
+            input,
+            input_static,
+            targets,
+            rng,
+        )
 
 
 if __name__ == "__main__":
