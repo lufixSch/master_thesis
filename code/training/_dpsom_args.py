@@ -63,6 +63,22 @@ def default(parser: ArgumentParser):
         "--skip-som", action="store_true", help="Skip SOM initialization"
     )
     parser.add_argument("--skip", action="store_true", help="Skip joint training")
+    parser.add_argument(
+        "--conditional",
+        action="store_true",
+        help="Use Conditional VAE architecture",
+    )
+    parser.add_argument(
+        "--gated",
+        action="store_true",
+        help="Use gated input to VAE encoder and decoder (Only works when `--conditional` is set)",
+    )
+
+    parser.add_argument(
+        "--no-static",
+        action="store_true",
+        help="Don't use static data when training the VAE",
+    )
 
 
 def hyperparameters(parser: ArgumentParser):
@@ -129,6 +145,7 @@ def hyperparameters(parser: ArgumentParser):
         default=10,
         help="Number of epochs after which the decay factor is applied for SOM initialization",
     )
+
     parser.add_argument(
         "--alpha", type=float, default=10, help="Weight for the commitment loss"
     )
@@ -137,6 +154,13 @@ def hyperparameters(parser: ArgumentParser):
     )
     parser.add_argument("--gamma", type=float, default=50, help="Weight for CAH loss")
     parser.add_argument("--theta", type=float, default=1, help="Weight for VAE loss")
+
+    parser.add_argument(
+        "--skip-connections",
+        action="store_true",
+        help="Use residual connections",
+    )
+
     parser.add_argument(
         "--kl-weight",
         type=float,
@@ -160,6 +184,31 @@ def hyperparameters(parser: ArgumentParser):
         type=int,
         default=10,
         help="Number of epochs before the KL weight is increased the first time",
+    )
+
+    parser.add_argument(
+        "--ts-weight",
+        type=float,
+        default=0,
+        help="Initial weight of the temporal smoothness loss",
+    )
+    parser.add_argument(
+        "--ts-weight-max",
+        type=float,
+        default=1.0,
+        help="Maximum weight of the temporal smoothness loss",
+    )
+    parser.add_argument(
+        "--ts-anneal-time",
+        type=int,
+        default=200,
+        help="How many epochs it should take for the TS weight to increase by one",
+    )
+    parser.add_argument(
+        "--ts-anneal-warmup",
+        type=int,
+        default=10,
+        help="Number of epochs before the TS weight is increased the first time",
     )
 
     parser.add_argument(
@@ -192,4 +241,11 @@ def hyperparameters(parser: ArgumentParser):
         default="layer",
         choices=["batch", "layer"],
         help="Adds layer- or batchnorm to encoder",
+    )
+    parser.add_argument(
+        "--conditional-layers",
+        type=int,
+        nargs="+",
+        default=[],
+        help="Dimensions of the hidden layers for embedding the static data as condition (Only used when `--conditional` is set)",
     )

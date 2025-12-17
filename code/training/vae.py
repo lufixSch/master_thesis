@@ -355,6 +355,7 @@ def train_vae(
                 training_state={
                     "epoch": epoch,
                     "kl_weight": model.kl_weight,
+                    "ts_weight": model.ts_weight,
                     "lr": scheduler.get_last_lr()[0],
                 },
             )
@@ -368,6 +369,7 @@ def train_vae(
                 training_state={
                     "epoch": epoch,
                     "kl_weight": model.kl_weight,
+                    "ts_weight": model.ts_weight,
                     "lr": scheduler.get_last_lr()[0],
                 },
             )

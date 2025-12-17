@@ -395,7 +395,7 @@ class PSOM(Model):
             torch.Tensor: Target distribution [B x T x (H * W)].
         """
 
-        p = q**2 / q.sum(dim=0, keepdim=True).sum(dim=1, keepdim=True)
+        p = (q**2) / q.sum(dim=0).sum(dim=1, keepdim=True)
         return p / p.sum(dim=-1, keepdim=True)
 
     def soft_som_loss(self, q: torch.Tensor) -> torch.Tensor:
@@ -420,7 +420,7 @@ class PSOM(Model):
         neighbour_log = torch.log(neighbour_assignments).sum(dim=3)
 
         # multiply with center embedding assignment and sum all centroids
-        som_loss = -(q.detach() * neighbour_log).sum(dim=2).mean()
+        som_loss = -(q.detach() * neighbour_log).mean()
 
         return som_loss
 
@@ -435,7 +435,7 @@ class PSOM(Model):
             torch.Tensor: Commitment loss value [1].
         """
 
-        return (p * torch.log(p / q)).sum(dim=-1).mean()
+        return (p * torch.log(p / q)).mean()
 
     def loss(
         self, x: torch.Tensor, p: torch.Tensor

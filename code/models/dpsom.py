@@ -53,7 +53,6 @@ class DPSOM(Model):
         self.psom = PSOM(som_dim, vae.latent_dim, alpha, beta, gamma, device)
         self.soft_assignment = self.psom.soft_assignment
         self.target_distribution = self.psom.target_distribution
-        self.sample = self.vae.sample
 
     @property
     def kl_weight(self):
@@ -62,6 +61,14 @@ class DPSOM(Model):
     @kl_weight.setter
     def kl_weight(self, val: float):
         self.vae.kl_weight = val
+
+    @property
+    def ts_weight(self):
+        return self.vae.ts_weight
+
+    @ts_weight.setter
+    def ts_weight(self, val: float):
+        self.vae.ts_weight = val
 
     def loss(
         self,
@@ -90,7 +97,7 @@ class DPSOM(Model):
         """
 
         # Compute VAE Loss
-        vae_loss, recon_loss, kl_div = self.vae.loss(x, x_hat, z)
+        vae_loss, recon_loss, kl_div, ts_loss = self.vae.loss(x, x_hat, z, z_sample)
 
         # Compute PSOM Loss
         psom_loss, commit_loss, soft_som_loss = self.psom.loss(z_sample, p)
@@ -99,6 +106,7 @@ class DPSOM(Model):
             self.theta * vae_loss + psom_loss,
             recon_loss,
             kl_div,
+            ts_loss,
             commit_loss,
             soft_som_loss,
         )

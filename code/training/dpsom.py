@@ -14,6 +14,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from .util import (
     grad_norm,
+    has_invalid_values,
     print_invalid_values,
     print_losses,
     torch_deterministic,
@@ -26,9 +27,12 @@ from ..models import (
     ProbVAE,
     PlusKernel,
     EncoderDecoder,
+    ConditionalProbVae,
+    MultimodalProbVAE,
 )
 from ..data import eICUDataset
 from ..const import LOG_DIR
+from ..plot import savefig, som_grid
 from . import _dpsom_args as cli_args
 
 
@@ -45,6 +49,7 @@ class DPSOMTrainingConfig(TrainingConfig):
     decay_steps: int
 
     sample_z: bool
+    skip_connections: bool
 
     som_learning_rate: float
     som_decay_factor: float
@@ -54,77 +59,63 @@ class DPSOMTrainingConfig(TrainingConfig):
     beta: float
     gamma: float
     theta: float
+
     kl_weight: float
     kl_weight_max: float
     kl_anneal_time: int
     kl_anneal_warmup: int
+
+    ts_weight: float
+    ts_weight_max: float
+    ts_anneal_time: int
+    ts_anneal_warmup: int
+
     dropout: float
 
     encoder_decoder_type: str
     type_specific: dict[str, Any]
+    conditional_layers: list[int]
 
-    norm: Literal["batch", "layer"] | None = None
     max_gradient: float | None = None
+    norm: Literal["batch", "layer"] | None = None
+    conditional: bool = False
+    gated: bool = False
+    use_static: bool = True
 
 
-def run_eval(
-    name: str,
-    epoch: int,
-    sample_z: bool,
+def _run_dpsom_step(
     model: DPSOM,
-    val_loader: DataLoader,
-    batch_size: int,
-    device: str,
-    writer: SummaryWriter,
-) -> float:
-    """Evaluate model with validation data"""
+    x: torch.Tensor,
+    s: torch.Tensor,
+    p_target: torch.Tensor,
+    epoch: int,
+    i_batch: int,
+    n_batches: int,
+    debug: bool,
+    stage_name: tuple[str, str],
+    writer: SummaryWriter | None = None,
+):
+    x_hat, z_dist, z = model.forward(x, s)
 
-    # Validation phase
-    model.eval()
+    if writer:
+        step = ((epoch - 1) * n_batches) + i_batch
+        writer.add_scalar(f"{stage_name[0]} (Values)/X Std", x_hat.std.mean(), step)
+        writer.add_scalar(f"{stage_name[0]} (Values)/Z Std", z_dist.std.mean(), step)
+        writer.add_scalar(
+            f"{stage_name[0]} (Values)/Z Mean (abs)", z_dist.mean.abs().mean(), step
+        )
 
-    loss_titles = [
-        "Total Loss",
-        "Reconstruction Loss",
-        "KL Loss",
-        "Commitment Loss",
-        "Soft SOM Loss",
-    ]
-    loss_sums = [0.0 for _ in loss_titles]
+    if (
+        has_invalid_values(
+            x, x_hat.mean, x_hat.log_var, s, z, z_dist.mean, z_dist.log_var
+        )
+        or debug
+    ):
+        print_invalid_values(x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var)
+        print_invalid_values(s=s)
+        print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
 
-    with torch.no_grad():
-        # Compute target distribution
-        q_all = torch.Tensor().to(device)
-        for batch, _, _ in val_loader:
-            x = batch.to(device)
-            _, _, z_mean, _, z = model(x)
-            q_all = torch.concat(
-                [q_all, model.soft_assignment(z if sample_z else z_mean)]
-            )
-
-        target_p = model.target_distribution(q_all)
-
-        # Evaluate Model
-        for i, (batch, _, _) in enumerate(val_loader):
-            x = batch.to(device)
-            x_hat, z_dist, z = model(x)
-            losses = model.loss(
-                x,
-                x_hat,
-                z_dist,
-                z if sample_z else z_dist.mean,
-                target_p[i * batch_size : (i + 1) * batch_size],
-            )
-
-            loss_sums = [
-                sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
-            ]
-
-    batch_cnt = len(val_loader)
-    for loss_name, loss_sum in zip(loss_titles, loss_sums):
-        writer.add_scalar(f"{name}/{loss_name}", loss_sum / batch_cnt, epoch)
-
-    avg_val_loss = loss_sums[0] / batch_cnt
-    return avg_val_loss
+    return model.loss(x, x_hat, z_dist, z, p_target)
 
 
 def train_dpsom(
@@ -139,18 +130,6 @@ def train_dpsom(
     tuner: Trial | None = None,
     stage_name: tuple[str, str] = ("Train", "Val"),
 ):
-    # Initial Evaluation
-    run_eval(
-        stage_name[1],
-        0,
-        conf.sample_z,
-        model,
-        val_loader,
-        conf.batch_size,
-        device,
-        writer,
-    )
-
     optimizer = torch.optim.Adam(model.parameters(), lr=conf.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer,
@@ -162,6 +141,9 @@ def train_dpsom(
     kl_scheduler = LinearKLScheduler(
         m=1 / conf.kl_anneal_time, warmup=conf.kl_anneal_warmup, max=conf.kl_weight_max
     )
+    ts_scheduler = LinearKLScheduler(
+        m=1 / conf.ts_anneal_time, warmup=conf.ts_anneal_warmup, max=conf.ts_weight_max
+    )
 
     best_train_loss: tuple[int, float] = (0, math.inf)
     best_val_loss: tuple[int, float] = (0, math.inf)
@@ -170,6 +152,7 @@ def train_dpsom(
         "Total Loss",
         "Reconstruction Loss",
         "KL Loss",
+        "Temporal Smoothness",
         "Commitment Loss",
         "Soft SOM Loss",
     ]
@@ -187,42 +170,55 @@ def train_dpsom(
         with torch.no_grad():
             q_all = []
 
+            for x, s, _ in pbar:
+                x = x.to(device)
+                s = s.to(device)
+
+                _, z_dist, z = model(x, s)
+                q_all.append(model.soft_assignment(z if conf.sample_z else z_dist.mean))
+
+            q_all = torch.concat(q_all)
+            target_p = model.target_distribution(q_all)
+
+            # print(q_all.shape)
+            # print(target_p.shape)
+            # som_grid(q_all[:10, -1, :].cpu().numpy(), dim=conf.som_dim)
+            # savefig(model_dir / "q.pdf", close=True)
+            # som_grid(target_p[:10, -1, :].cpu().numpy(), dim=conf.som_dim)
+            # savefig(model_dir / "target_p.pdf", close=True)
+
+        # Compute target distribution (Val)
+        pbar = tqdm(
+            val_loader, desc=f"Epoch {epoch}/{epochs} [Val Target Distribution]"
+        )
+
+        with torch.no_grad():
+            q_all = []
+
             for batch, _, _ in pbar:
                 x = batch.to(device)
                 _, z_dist, z = model(x)
                 q_all.append(model.soft_assignment(z if conf.sample_z else z_dist.mean))
 
-            target_p = model.target_distribution(torch.concat(q_all))
+            target_p_val = model.target_distribution(torch.concat(q_all))
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
-        for i, (batch, _, _) in enumerate(pbar):
-            x = batch.to(device)
-            x_hat, z_dist, z = model(x)
+        for i, (x, s, _) in enumerate(pbar):
+            x = x.to(device)
+            s = s.to(device)
 
-            writer.add_scalar(
-                f"{stage_name[0]} (Values)/X Std",
-                x_hat.std.mean(),
-                (epoch - 1) * len(train_loader) + i,
-            )
-            writer.add_scalar(
-                f"{stage_name[0]} (Values)/Z Std",
-                z_dist.std.mean(),
-                (epoch - 1) * len(train_loader) + i,
-            )
-
-            if debug:
-                print_invalid_values(
-                    x=x, x_hat_mean=x_hat.mean, x_hat_log_var=x_hat.log_var
-                )
-                print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
-
-            losses = model.loss(
+            losses = _run_dpsom_step(
+                model,
                 x,
-                x_hat,
-                z_dist,
-                z if conf.sample_z else z_dist.mean,
+                s,
                 target_p[i * conf.batch_size : (i + 1) * conf.batch_size],
+                epoch,
+                i,
+                len(train_loader),
+                debug,
+                stage_name,
+                writer,
             )
             loss = losses[0]  # Total Loss
 
@@ -231,6 +227,8 @@ def train_dpsom(
 
             if loss.isinf().any() or loss.isnan().any():
                 print("WARNING: skipping batch because of Inf/NaN loss")
+                if tuner:
+                    raise optuna.exceptions.TrialPruned()
                 continue
 
             optimizer.zero_grad()
@@ -256,27 +254,52 @@ def train_dpsom(
             writer.add_scalar(f"{stage_name[0]}/{name}", loss_sum / batch_cnt, epoch)
 
         writer.add_scalar(f"{stage_name[0]} (Values)/KL Weight", model.kl_weight, epoch)
+        writer.add_scalar(f"{stage_name[0]} (Values)/TS Weight", model.ts_weight, epoch)
         writer.add_scalar(
             f"{stage_name[0]} (Values)/Grad", grad_norm_sum / batch_cnt, epoch
         )
 
         avg_train_loss = loss_sums[0] / batch_cnt
+
         if avg_train_loss <= best_train_loss[1]:
             best_train_loss = (epoch, avg_train_loss)
 
         print(f"Train Loss: {avg_train_loss:.4f}")
 
         # Validation phase
-        avg_val_loss = run_eval(
-            stage_name[1],
-            epoch,
-            conf.sample_z,
-            model,
-            val_loader,
-            conf.batch_size,
-            device,
-            writer,
-        )
+        model.eval()
+
+        loss_sums = [0.0 for _ in loss_titles]
+        with torch.no_grad():
+            for i, (x, s, _) in enumerate(val_loader):
+                x = x.to(device)
+                s = s.to(device)
+
+                losses = _run_dpsom_step(
+                    model,
+                    x,
+                    s,
+                    target_p_val[i * conf.batch_size : (i + 1) * conf.batch_size],
+                    epoch,
+                    i,
+                    len(train_loader),
+                    debug,
+                    stage_name,
+                    writer,
+                )
+
+                loss_sums = [
+                    sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
+                ]
+
+        batch_cnt = len(val_loader)
+        for loss_name, loss_sum in zip(loss_titles, loss_sums):
+            writer.add_scalar(
+                f"{stage_name[1]}/{loss_name}", loss_sum / batch_cnt, epoch
+            )
+
+        avg_val_loss = loss_sums[0] / batch_cnt
+
         if avg_val_loss <= best_val_loss[1]:
             best_val_loss = (epoch, avg_val_loss)
 
@@ -285,6 +308,7 @@ def train_dpsom(
                 training_state={
                     "epoch": epoch,
                     "kl_weight": model.kl_weight,
+                    "ts_weight": model.ts_weight,
                     "lr": scheduler.get_last_lr()[0],
                 },
             )
@@ -299,6 +323,7 @@ def train_dpsom(
                 training_state={
                     "epoch": epoch,
                     "kl_weight": model.kl_weight,
+                    "ts_weight": model.ts_weight,
                     "lr": scheduler.get_last_lr()[0],
                 },
             )
@@ -313,6 +338,7 @@ def train_dpsom(
         # Update schedulers
         scheduler.step()
         model.kl_weight = kl_scheduler.step(model.kl_weight)
+        model.ts_weight = ts_scheduler.step(model.ts_weight)
 
     model.save(
         model_dir / "final.pth",
@@ -344,24 +370,45 @@ def train_dpsom_full(
     3. Joint training with full DPSOM loss
     """
 
-    data_shape = train_loader.dataset[0][0].shape
-
     if model is None:
+        x_data_shape = train_loader.dataset[0][0].shape
+        s_data_shape = train_loader.dataset[0][1].shape
+
         encoder_decoder = EncoderDecoder.build(
             conf.encoder_decoder_type,
-            input_length=data_shape[0],
-            input_channels=data_shape[1],
+            input_length=x_data_shape[0],
+            input_channels=x_data_shape[1],
+            input_channels_static=s_data_shape[0] if conf.use_static else 0,
             latent_dim=conf.latent_dim,
             dropout=conf.dropout,
             norm=conf.norm,
+            conditional_dims=conf.conditional_layers,
+            skip_con=conf.skip_connections,
             **conf.type_specific,
         )
 
-        vae = ProbVAE(
-            encoder_decoder,
-            kl_weight=conf.kl_weight,
-            device=device,
-        ).to(device)
+        if conf.use_static:
+            vae = (ConditionalProbVae if conf.conditional else MultimodalProbVAE)(
+                encoder_decoder,
+                kl_weight=conf.kl_weight,
+                ts_weight=conf.ts_weight,
+                gated=conf.gated,
+                device=device,
+            ).to(device)
+        else:
+            assert not conf.conditional, (
+                "Conditional VAE can only be trained if static data is allowed!"
+            )
+            assert not conf.gated, (
+                "Gated Inputs can only be used when Conditional VAE is trained!"
+            )
+
+            vae = ProbVAE(
+                encoder_decoder,
+                kl_weight=conf.kl_weight,
+                ts_weight=conf.ts_weight,
+                device=device,
+            ).to(device)
 
         model = DPSOM(
             vae,
@@ -388,15 +435,24 @@ def train_dpsom_full(
                 conf.learning_rate,
                 conf.decay_factor,
                 conf.decay_steps,
+                conf.skip_connections,
                 conf.kl_weight,
                 conf.kl_weight_max,
                 conf.kl_anneal_time,
                 conf.kl_anneal_warmup,
+                conf.ts_weight,
+                conf.ts_weight_max,
+                conf.ts_anneal_time,
+                conf.ts_anneal_warmup,
                 conf.dropout,
                 conf.encoder_decoder_type,
                 conf.type_specific,
+                conf.conditional_layers,
                 conf.max_gradient,
                 conf.norm,
+                conf.conditional,
+                conf.gated,
+                conf.use_static,
             ),
             train_loader,
             val_loader,
@@ -458,6 +514,7 @@ def train_dpsom_full(
         return
 
     print("Phase 3: Joint training with full DPSOM loss")
+
     train_dpsom(
         conf, train_loader, val_loader, writer, model_dir, model, device, debug, tuner
     )
@@ -498,6 +555,7 @@ def main():
             decay_factor=args.decay_factor,
             decay_steps=args.decay_steps,
             sample_z=args.sample_z,
+            skip_connections=args.skip_connections,
             som_learning_rate=args.som_lr,
             som_decay_factor=args.som_decay_factor,
             som_decay_steps=args.som_decay_steps,
@@ -509,11 +567,19 @@ def main():
             kl_weight_max=args.kl_weight_max,
             kl_anneal_time=args.kl_anneal_time,
             kl_anneal_warmup=args.kl_anneal_warmup,
+            ts_weight=args.ts_weight,
+            ts_weight_max=args.ts_weight_max,
+            ts_anneal_time=args.ts_anneal_time,
+            ts_anneal_warmup=args.ts_anneal_warmup,
             dropout=args.dropout,
             encoder_decoder_type=args.type,
             type_specific=get_type_specific_args(args),
-            norm=args.norm,
+            conditional_layers=args.conditional_layers,
             max_gradient=args.max_gradient,
+            norm=args.norm,
+            conditional=args.conditional,
+            gated=args.gated,
+            use_static=not args.no_static,
         )
 
     conf.save(model_dir / "training_config.json", overwrite=True)
@@ -537,8 +603,8 @@ def main():
         data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
 
-    train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
-    val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
+    train_loader = DataLoader(train_subset, shuffle=False, batch_size=conf.batch_size)
+    val_loader = DataLoader(val_subset, shuffle=False, batch_size=conf.batch_size)
 
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)

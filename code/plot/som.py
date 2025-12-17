@@ -1,3 +1,5 @@
+import typing
+from matplotlib.axes import Axes
 import numpy as np
 from numpy import ndarray
 import matplotlib.pyplot as plt
@@ -95,6 +97,38 @@ def som_trajectory(trajectories: ndarray):
         # Mark start and end points
         plt.scatter(x[0], y[0], color=get_color(i), s=50, marker="o")
         plt.scatter(x[-1], y[-1], color=get_color(i), s=50, marker="x")
+
+
+def som_grid(labels: ndarray, dim: tuple[int, int], title: str = "SOM Grid"):
+    """Plot one or multiple SOM grids with the given labels
+
+    Args:
+        labels (ndarray): one or multiple label vectors of shape (H*W) [N x H*W] or [H*W]
+    """
+
+    h, w = dim
+    n_grids = labels.shape[0] if len(labels.shape) > 1 else 1
+
+    # Create a figure with subplots for each possible BMU with higher resolution
+    fig, axes = plt.subplots(n_grids, figsize=(8, 8 * n_grids))
+    fig.suptitle(title, fontsize=18)
+
+    if n_grids == 1:
+        axes = [axes]  # Handle single grid case
+
+    axes = typing.cast(list[Axes], axes)  # Cast type for improved linting
+
+    # Plot each kernel
+    for i, axis in enumerate(axes):
+        som_grid = (labels[i] if len(labels.shape) > 1 else labels).reshape(h, w)
+
+        im = axis.imshow(
+            som_grid, cmap="viridis", origin="lower", interpolation="nearest"
+        )
+        plt.colorbar(im, ax=axis, shrink=0.8, aspect=20)
+
+    plt.tight_layout()
+    plt.subplots_adjust(top=0.95)
 
 
 def som_kernel(kernel: ndarray, dim: tuple[int, int], title: str = "SOM Kernel"):
