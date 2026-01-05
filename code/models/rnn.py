@@ -20,7 +20,8 @@ class RnnBlock(ResidualBlock):
         rnn_type: RNNVariant = "rnn",
         hidden_dim: int | None = None,
     ) -> None:
-        super().__init__(in_dim, out_dim, dropout, norm, residual_con)
+        # set residual_con to False to skip residual connection implementation from `ModelBlock`
+        super().__init__(in_dim, out_dim, dropout, norm, False)
 
         hidden_dim = hidden_dim or in_dim
         RNN = (
@@ -36,16 +37,28 @@ class RnnBlock(ResidualBlock):
         if RNN is None:
             raise ValueError(f"Unsupported RNN type: {rnn_type}")
 
-        self.rnn = RNN(in_dim, hidden_dim, batch_first=True)
+        self.rnn_residual_con = residual_con
+
+        # Linear projection to project input into hidden dimension
+        self.in_proj = (
+            nn.Linear(in_dim, hidden_dim) if in_dim != hidden_dim else nn.Identity()
+        )
+
+        self.rnn = RNN(hidden_dim, hidden_dim, batch_first=True)
         self.norm = self.Norm(hidden_dim)
         self.out_proj = (
             nn.Linear(hidden_dim, out_dim) if out_dim != hidden_dim else nn.Identity()
         )
 
     def _forward(self, x: Tensor, h: Tensor | None) -> Tensor:
-        y, _ = self.rnn(x, h)
+        x = self.in_proj(x)
 
-        return self.out_proj(self.norm(y))
+        y, _ = self.rnn(self.norm(x), h)
+
+        if self.rnn_residual_con:
+            y = y + x
+
+        return self.out_proj(y)
 
 
 class RnnFormerBlock(ResidualBlock):
