@@ -34,15 +34,20 @@ class SomTrainingConfig(TrainingConfig):
     max_gradient: float | None = None
 
 
-def get_kernel_args(args: Namespace) -> dict[str, Any]:
+def get_kernel_args(args: Namespace, prefix="") -> dict[str, Any]:
     """Fetch kernel specific parameters from cli arguments"""
 
-    if args.kernel == PlusKernel.__name__ or args.kernel == SquareKernel.__name__:
-        return {"weight": args.kernel_weight}
-    if args.kernel == GaussianKernel.__name__:
-        return {"sigma": args.kernel_sigma, "decay": args.kernel_decay}
+    kernel = getattr(args, f"{prefix}kernel")
 
-    raise ValueError(f"Unknown Kernel: {args.kernel}")
+    if kernel == PlusKernel.__name__ or kernel == SquareKernel.__name__:
+        return {"weight": getattr(args, f"{prefix}kernel_weight")}
+    if kernel == GaussianKernel.__name__:
+        return {
+            "sigma": getattr(args, f"{prefix}kernel_sigma"),
+            "decay": getattr(args, f"{prefix}kernel_decay"),
+        }
+
+    raise ValueError(f"Unknown Kernel: {kernel}")
 
 
 def train_som(

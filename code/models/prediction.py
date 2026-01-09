@@ -311,6 +311,122 @@ class MultiVariablePredictor(Model):
 
     def __init__(
         self,
+        predictors: dict[str, Predictor],
+        device: str = "cpu",
+    ):
+        """
+        Args:
+            vae (ProbVAE): VAE model
+            predictors (dict[str, Predictor]): Dictionary mapping variable names to their classifiers
+            theta (float): Wheight of the ELBO loss
+        """
+
+        super().__init__()
+
+        self.predictors = nn.ModuleDict(predictors).to(device)
+        self.device = device
+
+    @property
+    def predictor_items(self) -> Iterable[tuple[str, Classifier]]:
+        """utility function to get correct types when using referring to the `classifiers` ModuleDict"""
+
+        return cast(Iterable[tuple[str, Classifier]], self.predictors.items())
+
+    def forward(self, x: Tensor) -> dict[str, Tensor]:
+        """Forward pass through the multi-variable classifier
+
+        Args:
+            x (Tensor): Input tensor [B x T x N]
+
+        Returns:
+            dict[str, Tensor]: Dictionary mapping variable names to their predicted probabilities (Each tensor has the shape [B x T x C], where C depends on the number of classes)
+        """
+
+        return {name: predictor(x) for name, predictor in self.predictor_items}
+
+    def predict(self, x: Tensor) -> dict[str, Tensor]:
+        """Predict multiple variables from input
+
+        Args:
+            x (Tensor): Input tensor [B x T x N]
+            s (Tensor): Static input tensor [B x M]
+
+        Returns:
+            dict[str, Tensor]: Dictionary mapping variable names to their predicted classes (Each tensor has the shape [B x T])
+        """
+
+        return {name: predictor.predict(x) for name, predictor in self.predictor_items}
+
+    def loss(
+        self,
+        predictions: dict[str, Tensor],
+        y: dict[str, Tensor],
+    ) -> tuple[Tensor, dict[str, Tensor]]:
+        """Compute the total loss for the multi-variable predictor
+
+        Args:
+            predictions (Tensor): Unnormalized logits or predictions [B x T x C]
+            y (dict[str, Tensor]): Dictionary mapping variable names to their targets
+                [B x T] or [B x T x C] depending on the predictor type
+
+        Returns:
+            tuple[Tensor, dict[str, Tensor]: A tuple containing
+                - The normalized sum of the prediction losses from each predictor
+                - A dictionarry mapping variable names to their specific classification losses
+        """
+
+        losses = {
+            name: predictor.loss(predictions[name], y[name])
+            for name, predictor in self.predictor_items
+        }
+
+        pred_loss = sum(losses.values()) / len(list(self.predictors.keys()))
+
+        return (cast(Tensor, pred_loss), losses)
+
+    @property
+    def hyperparameters(self) -> dict[str, Any]:
+        """Dictionary containing all hyperparameter needed to initialize this model"""
+        return {
+            "predictors": {
+                var_name: {
+                    "name": predictor.__class__.__name__,
+                    **predictor.hyperparameters,
+                }
+                for var_name, predictor in self.predictor_items
+            },
+        }
+
+    @classmethod
+    def from_hyperparameters(
+        cls, predictors: dict[str, dict[str, Any]], device: str = "cpu"
+    ):
+        predictor_models = {
+            name: Predictor.build(**params, device=device)
+            for name, params in predictors.items()
+        }
+
+        return cls(predictor_models, device=device)
+
+    @classmethod
+    def load(cls, path: Path, device: str = "cpu", **overwrite):
+        ckp = torch.load(path)
+
+        hyperparameters = {**ckp["hyperparameters"], **overwrite}
+
+        model = cls.from_hyperparameters(
+            hyperparameters.pop("predictors"), device=device
+        )
+        model.load_state_dict(ckp["state_dict"])
+
+        return model, ckp["training_state"]
+
+
+class DeepMultiVariablePredictor(Model):
+    """Model that takes different classifiers to predict multiple variables at a time"""
+
+    def __init__(
+        self,
         vae: ProbVAE,
         predictors: dict[str, Predictor],
         theta: float,
@@ -319,24 +435,18 @@ class MultiVariablePredictor(Model):
         """
         Args:
             vae (ProbVAE): VAE model
-            classifiers (dict[str, Classifier]): Dictionary mapping variable names to their classifiers
+            predictors (dict[str, Predictor]): Dictionary mapping variable names to their classifiers
             theta (float): Wheight of the ELBO loss
         """
         super().__init__()
 
         self.vae = vae.to(device)
-        self.predictors = nn.ModuleDict(predictors).to(device)
+        self.predictor = MultiVariablePredictor(predictors, device).to(device)
 
         self._initial_theta = theta
         self.theta = theta
 
         self.device = device
-
-    @property
-    def predictor_items(self) -> Iterable[tuple[str, Classifier]]:
-        """utility function to get correct types when using referring to the `classifiers` ModuleDict"""
-
-        return cast(Iterable[tuple[str, Classifier]], self.predictors.items())
 
     def freeze_vae(self):
         """Freeze VAE weights and remove participation of VAE loss to the total loss"""
@@ -375,7 +485,7 @@ class MultiVariablePredictor(Model):
             x_hat,
             z_dist,
             z,
-            {name: predictor(z) for name, predictor in self.predictor_items},
+            self.predictor(z),
         )
 
     def predict(self, x: Tensor, s: Tensor) -> dict[str, Tensor]:
@@ -391,10 +501,7 @@ class MultiVariablePredictor(Model):
 
         z_dist = self.vae.encode(x, s)
 
-        return {
-            name: predictor.predict(z_dist.mean)
-            for name, predictor in self.predictor_items
-        }
+        return self.predictor.predict(z_dist.mean)
 
     def loss(
         self,
@@ -421,7 +528,7 @@ class MultiVariablePredictor(Model):
             s_hat (IndependentNormal): Distribution modeling the static reconstruction space given the latent sample
 
         Returns:
-            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
+            Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Tensor]]: A tuple containing:
                 - Total Loss
                 - Total ELBO loss tensor.
                 - Reconstruction loss tensor.
@@ -434,12 +541,7 @@ class MultiVariablePredictor(Model):
             x, x_hat, z, z_sample, s, s_hat
         )
 
-        losses = {
-            name: predictor.loss(predictions[name], y[name])
-            for name, predictor in self.predictor_items
-        }
-
-        pred_loss = sum(losses.values()) / len(list(self.predictors.keys()))
+        pred_loss, losses = self.predictor.loss(predictions, y)
 
         return (
             pred_loss + self.theta * vae_loss,
@@ -460,9 +562,9 @@ class MultiVariablePredictor(Model):
                     "name": predictor.__class__.__name__,
                     **predictor.hyperparameters,
                 }
-                for var_name, predictor in self.predictor_items
+                for var_name, predictor in self.predictor.predictor_items
             },
-            "theta": self.theta
+            "theta": self._initial_theta,
         }
 
     @classmethod

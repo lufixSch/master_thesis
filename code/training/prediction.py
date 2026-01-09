@@ -14,7 +14,7 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
 from ..data import eICUDataset
-from ..models import MultiVariablePredictor, Classifier, Regressor, Predictor, ProbVAE
+from ..models import DeepMultiVariablePredictor, Classifier, Regressor, Predictor, ProbVAE
 from ..const import LOG_DIR, MODEL_DIR
 from .util import TrainingConfig, grad_norm, torch_deterministic
 from .vae import LinearKLScheduler
@@ -106,7 +106,7 @@ class PredictionTrainingConfig(TrainingConfig):
 def save_models(
     name: str,
     model_dir: Path,
-    classifier: MultiVariablePredictor,
+    classifier: DeepMultiVariablePredictor,
     joint_training: bool,
     lr: float,
     epoch: int,
@@ -140,7 +140,7 @@ def train_predictor(
     writer: SummaryWriter,
     model_dir: Path,
     vae: ProbVAE,
-    predictor: MultiVariablePredictor | None = None,
+    predictor: DeepMultiVariablePredictor | None = None,
     device: str = "cpu",
     debug: bool = False,
     tuner: Trial | None = None,
@@ -166,7 +166,7 @@ def train_predictor(
                 device=device,
             )
 
-        predictor = MultiVariablePredictor(
+        predictor = DeepMultiVariablePredictor(
             vae, classifiers, conf.theta, device=device
         ).to(device)
 

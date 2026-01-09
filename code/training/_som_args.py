@@ -96,32 +96,36 @@ def hyperparameters(parser: ArgumentParser):
     )
 
 
-def kernel(parser: ArgumentParser):
-    """Kernel arguments"""
+def kernel(parser: ArgumentParser, prefix=""):
+    """Kernel arguments
+
+    Args:
+        prefix (str): Prefix to add to all arguments (useful for reuse in full DSOM training pipeline)
+    """
 
     parser.add_argument(
-        "--kernel",
+        f"--{prefix}kernel",
         choices=SOMKernel.subclass_names(),
         default=GaussianKernel.__name__,
         help="Type of kernel to use",
     )
 
     parser.add_argument(
-        "--kernel-weight",
+        f"--{prefix}kernel-weight",
         type=float,
         default=0.25,
         help="[Plus] Weight applied to direct neighbours",
     )
 
     parser.add_argument(
-        "--kernel-sigma",
+        f"--{prefix}kernel-sigma",
         type=float,
         default=1.0,
         help="[Gaussian] Initial sigma of the gaussian distribution",
     )
 
     parser.add_argument(
-        "--kernel-decay",
+        f"--{prefix}kernel-decay",
         type=float,
         default=100,
         help="[Gaussian] Decay factor over epochs where larger means slower decay",

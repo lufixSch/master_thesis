@@ -11,6 +11,7 @@ from .vae import (
     MseVAE,
 )
 from .som import SOM, SOMKernel, PlusKernel, SquareKernel, GaussianKernel, PSOM
+from .dsom import DSOM
 from .dpsom import DPSOM
 from .encoder_decoder import (
     MultimodalLstmEncoderDecoder,
@@ -20,7 +21,7 @@ from .fcnn import FCNNEncoderDecoder
 from .rnn import RnnEncoderDecoder, RnnFormerEncoderDecoder
 from .tcm import TCMEncoderDecoder
 from .retnet import RetNetEncoderDecoder
-from .prediction import MultiVariablePredictor, Classifier, Predictor, Regressor
+from .prediction import MultiVariablePredictor, DeepMultiVariablePredictor, Classifier, Predictor, Regressor
 
 from .distributions import IndependentNormal
 
@@ -45,8 +46,10 @@ __all__ = [
     "SquareKernel",
     "GaussianKernel",
     "PSOM",
+    "DSOM",
     "DPSOM",
     "MultiVariablePredictor",
+    "DeepMultiVariablePredictor",
     "Classifier",
     "Predictor",
     "Regressor",

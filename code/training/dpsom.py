@@ -91,6 +91,7 @@ def _run_dpsom_step(
     epoch: int,
     i_batch: int,
     n_batches: int,
+    sample_z: bool,
     debug: bool,
     stage_name: tuple[str, str],
     writer: SummaryWriter | None = None,
@@ -115,7 +116,7 @@ def _run_dpsom_step(
         print_invalid_values(s=s)
         print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
 
-    return model.loss(x, x_hat, z_dist, z, p_target)
+    return model.loss(x, x_hat, z_dist, z if sample_z else z_dist.mean, p_target)
 
 
 def train_dpsom(
@@ -180,12 +181,12 @@ def train_dpsom(
             q_all = torch.concat(q_all)
             target_p = model.target_distribution(q_all)
 
-            # print(q_all.shape)
-            # print(target_p.shape)
-            # som_grid(q_all[:10, -1, :].cpu().numpy(), dim=conf.som_dim)
-            # savefig(model_dir / "q.pdf", close=True)
-            # som_grid(target_p[:10, -1, :].cpu().numpy(), dim=conf.som_dim)
-            # savefig(model_dir / "target_p.pdf", close=True)
+        # print(q_all.shape)
+        # print(target_p.shape)
+        # som_grid(q_all[:10, -1, :].cpu().numpy(), dim=conf.som_dim)
+        # savefig(model_dir / "q.pdf", close=True)
+        # som_grid(target_p[:10, -1, :].cpu().numpy(), dim=conf.som_dim)
+        # savefig(model_dir / "target_p.pdf", close=True)
 
         # Compute target distribution (Val)
         pbar = tqdm(
@@ -216,6 +217,7 @@ def train_dpsom(
                 epoch,
                 i,
                 len(train_loader),
+                conf.sample_z,
                 debug,
                 stage_name,
                 writer,
@@ -283,6 +285,7 @@ def train_dpsom(
                     epoch,
                     i,
                     len(train_loader),
+                    conf.sample_z,
                     debug,
                     stage_name,
                     writer,

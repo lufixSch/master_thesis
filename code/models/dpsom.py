@@ -13,7 +13,7 @@ from .distributions import IndependentNormal
 
 
 class DPSOM(Model):
-    "DPSOM Model"
+    """DPSOM Model"""
 
     def __init__(
         self,

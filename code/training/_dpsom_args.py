@@ -1,4 +1,4 @@
-"""Seperate module containing the CLI args for SOM training to clean up main file and reduce repeated code"""
+"""Seperate module containing the CLI args for DPSOM training to clean up main file and reduce repeated code"""
 
 from argparse import ArgumentParser
 from pathlib import Path

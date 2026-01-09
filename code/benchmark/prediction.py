@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from ..training import torch_deterministic, PredictionTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
-from ..models import MultiVariablePredictor, Classifier, Regressor, ProbVAE
+from ..models import DeepMultiVariablePredictor, Classifier, Regressor, ProbVAE
 from ..plot import savefig, roc_curve, prc_curve, prediction_error
 
 from .util import savemetrics
@@ -203,7 +203,7 @@ def main():
 
     print("Loading Model...")
     model = (
-        MultiVariablePredictor.load(
+        DeepMultiVariablePredictor.load(
             args.model,
             args.device,
         )[0]

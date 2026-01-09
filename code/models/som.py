@@ -280,7 +280,7 @@ class SOM(Model):
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
-                - SOM loss tensor.
+                - SOM loss tensor (Total loss).
                 - Commitment loss tensor.
         """
 
@@ -298,6 +298,8 @@ class SOM(Model):
         # SOM Loss
         som_loss = (kernel[k_min] * dist_flat).mean()
 
+        # `commit_loss` is not added to total loss (`som_loss`) as it is already contained,
+        # as long as kernel Tensor is one on the diagonal
         return som_loss, commit_loss
 
     @property

@@ -7,7 +7,7 @@ import sys
 
 import torch
 
-from ..const import DATA_DIR, MODEL_DIR
+from ..const import DATA_DIR
 
 
 def default(parser: ArgumentParser):
