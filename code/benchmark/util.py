@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from numpy import random
+from numpy import ndarray, random, arange
 
 
 def savemetrics(path: Path, metrics: dict):
@@ -41,3 +41,18 @@ def pick_patient_groups(
         groups.append(picked)
 
     return groups
+
+
+def downsample_trajectory(trajectories: ndarray, step: int | None = None):
+    """Downsample the trajectories with a given step size or return original trajectory if none is provided"""
+
+    if step is None:
+        return trajectories
+
+    n = arange(start=0, stop=trajectories.shape[1], step=step)
+    
+    res = trajectories[:, n]
+
+    print(f"{trajectories.shape} -> {res.shape}")
+
+    return res

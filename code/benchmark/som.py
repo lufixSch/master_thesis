@@ -17,7 +17,7 @@ from ..plot import (
     labeled_som,
     savefig,
 )
-from .util import savemetrics, pick_patient_groups
+from .util import savemetrics, pick_patient_groups, downsample_trajectory
 from .clustering import (
     morans_i,
     som_ari,
@@ -143,6 +143,7 @@ def display_som(
     input_static: torch.Tensor,
     labels: torch.Tensor,
     rng: RandomState = RandomState(),
+    trajectory_step: int | None = None,
 ):
     """Display different SOM metrics"""
 
@@ -234,7 +235,7 @@ def display_som(
             dim=som.dim,
             title="Patient Trajectory for Mortality" + title_postfix,
         )
-        som_trajectory(centroids[patients])
+        som_trajectory(downsample_trajectory(centroids[patients], trajectory_step))
         savefig(save_dir / f"{mortality_name}_trajectory.pdf")
         plt.clf()
 
@@ -244,7 +245,9 @@ def display_som(
             dim=som.dim,
             title="Patient Trajectory for Mortality - Expired" + title_postfix,
         )
-        som_trajectory(centroids[patients_expired])
+        som_trajectory(
+            downsample_trajectory(centroids[patients_expired], trajectory_step)
+        )
         savefig(save_dir / f"{mortality_name}_trajectory_expired.pdf")
         plt.clf()
 
@@ -301,6 +304,11 @@ def main():
         "--seed",
         type=int,
         help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
+    )
+    parser.add_argument(
+        "--trajectory-step",
+        type=int,
+        help="Step size for patient trajectory downsampling",
     )
 
     args = parser.parse_args()
@@ -374,6 +382,7 @@ def main():
             input_static,
             labels,
             rng,
+            args.trajectory_step,
         )
 
 
