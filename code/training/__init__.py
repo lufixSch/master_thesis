@@ -5,6 +5,7 @@ from .vae import train_vae, VaeTrainingConfig
 from .som import train_som, SomTrainingConfig
 from .dpsom import train_dpsom, DPSOMTrainingConfig
 from .prediction import train_predictor, PredictionTrainingConfig
+from .dsom import DSOMTrainingConfig
 
 __all__ = [
     "grad_norm",
@@ -20,5 +21,6 @@ __all__ = [
     "train_dpsom",
     "DPSOMTrainingConfig",
     "train_predictor",
-    "PredictionTrainingConfig"
+    "PredictionTrainingConfig",
+    "DSOMTrainingConfig"
 ]

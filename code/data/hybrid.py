@@ -235,7 +235,7 @@ class RiskScoreFeature(HybridFeature):
         )
 
         self.discharge_column = discharge_column
-        self.mortailty_column = mortality_column
+        self.mortality_column = mortality_column
         self.k = k
 
     @classmethod
@@ -274,13 +274,13 @@ class RiskScoreFeature(HybridFeature):
     ) -> DataFrame:
         # WARNING: This might result in inconsistent behaviour as it is not specified, from which Apache Score version the prediction is chosen
         mortality = (
-            st[self.mortailty_column].groupby(level=0).first(skipna=False).to_numpy()
+            st[self.mortality_column].groupby(level=0).first(skipna=False).to_numpy()
         )
         discharge = self.cat.encode(st, self.discharge_column)[
             self.discharge_column
         ].to_numpy()
 
-        R0 = mortality
+        R0 = 0.0 if np.isnan(mortality) else mortality
         RT = discharge / len(self.cat.categories)
 
         # Create empty DataFrame with time index
@@ -293,6 +293,10 @@ class RiskScoreFeature(HybridFeature):
 
         timegrid[column] = R0 + (RT - R0) / (
             1 + np.exp(-self.k * (t - T0 - (T - T0) / 2))
+        )
+
+        assert not timegrid[column].isna().any(), (
+            f"Contained NaN with: R0: {R0}, RT: {RT}, start: {start}, end: {end}, resolution: {resolution}, T0: {T0}, t: {T}, mortality: {mortality}, discharge: {discharge}"
         )
 
         return timegrid
@@ -391,6 +395,7 @@ def _hybrid_create_timegrid_patient(
         cls = HybridFeature.get_cls(feat["class"])(**feat["config"])
 
         col = cls.timegrid(ts_df, st_df, name, start, end, sampling_freq)
+
         columns.append(col)
 
     df = pd.concat(columns, axis=1)

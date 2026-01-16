@@ -50,9 +50,28 @@ def downsample_trajectory(trajectories: ndarray, step: int | None = None):
         return trajectories
 
     n = arange(start=0, stop=trajectories.shape[1], step=step)
-    
+
     res = trajectories[:, n]
 
     print(f"{trajectories.shape} -> {res.shape}")
 
     return res
+
+
+def title_from_column(column_name: str):
+    """Create plot title from column name
+
+    Removes '_', adds upercase and detects 'look ahead'
+    """
+
+    parts = column_name.split("_")
+
+    try:
+        look_ahead = int(parts[-1])
+        parts.pop()
+    except ValueError:
+        look_ahead = None
+
+    return " ".join(parts).title() + (
+        f"({look_ahead}h look ahead)" if look_ahead else ""
+    )

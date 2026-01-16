@@ -83,6 +83,12 @@ def default(parser: ArgumentParser):
         help="Don't use static data when training the VAE",
     )
 
+    parser.add_argument(
+        "--ft-balanced",
+        type=int,
+        help="Index specifying which label to use for finetuning with balanced data (if none is provided unbalanced dataset will be used)"
+    )
+
 
 def hyperparameters(parser: ArgumentParser):
     """Hyperparameter arguments"""

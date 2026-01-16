@@ -215,7 +215,7 @@ def main():
         display_classifier_performance(
             save_dir,
             model.vae,
-            {k: m for k, m in model.predictor_items if isinstance(m, Classifier)},
+            {k: m for k, m in model.predictor.predictor_items if isinstance(m, Classifier)},
             input,
             input_static,
             targets,
@@ -224,7 +224,7 @@ def main():
         display_regressor_performance(
             save_dir,
             model.vae,
-            {k: m for k, m in model.predictor_items if isinstance(m, Regressor)},
+            {k: m for k, m in model.predictor.predictor_items if isinstance(m, Regressor)},
             input,
             input_static,
             targets,

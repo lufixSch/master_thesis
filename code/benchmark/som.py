@@ -17,7 +17,12 @@ from ..plot import (
     labeled_som,
     savefig,
 )
-from .util import savemetrics, pick_patient_groups, downsample_trajectory
+from .util import (
+    savemetrics,
+    pick_patient_groups,
+    downsample_trajectory,
+    title_from_column,
+)
 from .clustering import (
     morans_i,
     som_ari,
@@ -127,7 +132,6 @@ def display_som_clustering(
         scale=False,
     )
     savefig(save_dir / f"{name}.pdf")
-    plt.clf()
 
     return {"morans_i": midx, "ari": ari, "nmi": nmi, "purity": purity}
 
@@ -142,6 +146,7 @@ def display_som(
     input: torch.Tensor,
     input_static: torch.Tensor,
     labels: torch.Tensor,
+    label_names: dict[str, int],
     rng: RandomState = RandomState(),
     trajectory_step: int | None = None,
 ):
@@ -172,8 +177,6 @@ def display_som(
     savefig(save_dir / "som_usage.pdf")
     plt.clf()
 
-    som_embeddings = som.embeddings.cpu().numpy()
-
     # SOM Clustering
     mortality_rate = labels[:, -1, 0].cpu().numpy()
     patients, patients_expired = pick_patient_groups(3, list(mortality_rate), rng)
@@ -182,48 +185,17 @@ def display_som(
 
     clustering_stats = {}
 
-    for i, look_ahead in enumerate([0, 6, 12, 24]):
-        name_postfix = f"_{look_ahead}" if look_ahead > 0 else ""
-        title_postfix = f" ({look_ahead}h look ahead)" if look_ahead > 0 else ""
+    for name, idx in label_names.items():
+        label = labels.flatten(0, 1).cpu().numpy()[:, idx]
+        train_label = train_labels.flatten(0, 1).cpu().numpy()[:, idx]
 
-        mortality_name = "mortality_rate" + name_postfix
-        mortality_rate = labels.flatten(0, 1).cpu().numpy()[:, i]
-        train_mortality_rate = train_labels.flatten(0, 1).cpu().numpy()[:, i]
-        clustering_stats[mortality_name] = display_som_clustering(
-            mortality_name,
-            "Mortality" + title_postfix,
+        clustering_stats[name] = display_som_clustering(
+            name,
+            title_from_column(name),
             train_centroids,
-            train_mortality_rate,
+            train_label,
             _flatten(centroids),
-            mortality_rate,
-            som.dim,
-            save_dir,
-        )
-
-        risk_name = "risk" + name_postfix
-        risk = labels.flatten(0, 1).cpu().numpy()[:, i + 4]
-        train_risk = train_labels.flatten(0, 1).cpu().numpy()[:, i + 4]
-        clustering_stats[risk_name] = display_som_clustering(
-            risk_name,
-            "Risk" + title_postfix,
-            train_centroids,
-            train_risk,
-            _flatten(centroids),
-            risk,
-            som.dim,
-            save_dir,
-        )
-
-        apache_name = "apache" + name_postfix
-        apache = labels.flatten(0, 1).cpu().numpy()[:, i + 8]
-        train_apache = train_labels.flatten(0, 1).cpu().numpy()[:, i + 8]
-        clustering_stats[apache_name] = display_som_clustering(
-            apache_name,
-            "Apache" + title_postfix,
-            train_centroids,
-            train_apache,
-            _flatten(centroids),
-            apache,
+            label,
             som.dim,
             save_dir,
         )
@@ -231,27 +203,23 @@ def display_som(
         # Plot Patient trajectories
         labeled_som(
             train_centroids,
-            train_mortality_rate,
+            train_label,
             dim=som.dim,
-            title="Patient Trajectory for Mortality" + title_postfix,
+            title="Patient Trajectory for " + title_from_column(name),
         )
         som_trajectory(downsample_trajectory(centroids[patients], trajectory_step))
-        savefig(save_dir / f"{mortality_name}_trajectory.pdf")
-        plt.clf()
+        savefig(save_dir / f"{name}_trajectory.pdf")
 
         labeled_som(
             train_centroids,
-            train_mortality_rate,
+            train_label,
             dim=som.dim,
-            title="Patient Trajectory for Mortality - Expired" + title_postfix,
+            title="Expired Patient Trajectory" + title_from_column(name),
         )
         som_trajectory(
             downsample_trajectory(centroids[patients_expired], trajectory_step)
         )
-        savefig(save_dir / f"{mortality_name}_trajectory_expired.pdf")
-        plt.clf()
-
-        plt.close()
+        savefig(save_dir / f"{name}_trajectory_expired.pdf")
 
     savemetrics(save_dir / "som_clustering.json", clustering_stats)
 
@@ -381,6 +349,7 @@ def main():
             input,
             input_static,
             labels,
+            {col: idx for idx, col in enumerate(test_data.label_columns)},
             rng,
             args.trajectory_step,
         )

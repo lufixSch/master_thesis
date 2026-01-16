@@ -37,7 +37,7 @@ from ..models import (
     ConditionalProbVae,
     MultimodalProbVAE,
 )
-from ..data import eICUDataset
+from ..data import eICUDataset, eICUImbalancedSampler
 from ..const import LOG_DIR
 from . import _dsom_args as cli_args
 
@@ -94,6 +94,7 @@ class DSOMTrainingConfig(TrainingConfig):
     conditional: bool = False
     gated: bool = False
     use_static: bool = True
+    ft_balanced: int | None = None
 
 
 def _run_dsom_step(
@@ -565,6 +566,10 @@ def train_prediction(
                     writer,
                 )
 
+                pred_loss_sums = [
+                    sum + pred_losses[name].item()
+                    for name, sum in zip(pred_loss_titles, pred_loss_sums)
+                ]
                 loss_sums = [
                     sum + new_loss.item() for sum, new_loss in zip(loss_sums, losses)
                 ]
@@ -646,6 +651,8 @@ def train_dsom_full(
     device: str = "cpu",
     debug: bool = False,
     tuner: Trial | None = None,
+    balanced_train_loader: DataLoader | None = None,
+    balanced_val_loader: DataLoader | None = None,
 ):
     """
     Train the DSOM model with four-phase training:
@@ -838,11 +845,14 @@ def train_dsom_full(
         print("Phase 4: Finetuning with multi-variable prediction head")
         (model_dir / "ft").mkdir(parents=True, exist_ok=True)
 
+        if balanced_val_loader and balanced_train_loader:
+            print("Using balanced dataset!")
+
         train_prediction(
             conf,
             label_conf,
-            train_loader,
-            val_loader,
+            balanced_train_loader or train_loader,
+            balanced_val_loader or val_loader,
             writer,
             model_dir / "ft",
             model,
@@ -921,6 +931,7 @@ def main():
             conditional=args.conditional,
             gated=args.gated,
             use_static=not args.no_static,
+            ft_balanced=args.ft_balanced,
         )
 
     conf.save(model_dir / "training_config.json", overwrite=True)
@@ -963,6 +974,18 @@ def main():
     train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
     val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
 
+    balanced_train_loader = None,
+    balanced_val_loader = None
+    if conf.ft_balanced is not None:
+        train_sampler = eICUImbalancedSampler(train_subset, label_idx=conf.ft_balanced)
+        val_sampler = eICUImbalancedSampler(val_subset, label_idx=conf.ft_balanced)
+        balanced_train_loader = DataLoader(
+            train_subset, sampler=train_sampler, batch_size=conf.batch_size
+        )
+        balanced_val_loader = DataLoader(
+            val_subset, sampler=val_sampler, batch_size=conf.batch_size
+        )
+
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
 
@@ -981,4 +1004,6 @@ def main():
         args.skip_ft,
         device=args.device,
         debug=args.debug,
+        balanced_val_loader=balanced_val_loader,
+        balanced_train_loader=balanced_train_loader,
     )

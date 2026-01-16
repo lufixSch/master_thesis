@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader, random_split
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from ..data import eICUDataset
+from ..data import eICUDataset, eICUImbalancedSampler
 from ..models import DeepMultiVariablePredictor, Classifier, Regressor, Predictor, ProbVAE
 from ..const import LOG_DIR, MODEL_DIR
 from .util import TrainingConfig, grad_norm, torch_deterministic
@@ -433,8 +433,10 @@ def main():
         data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
 
-    train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
-    val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
+    train_sampler = eICUImbalancedSampler(train_subset, label_idx=0) # Mortality Rate
+    val_sampler = eICUImbalancedSampler(val_subset, label_idx=0) # Mortality Rate
+    train_loader = DataLoader(train_subset, batch_size=conf.batch_size, sampler=train_sampler)
+    val_loader = DataLoader(val_subset, batch_size=conf.batch_size, sampler=val_sampler)
 
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)

@@ -3,12 +3,12 @@ import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 
 
-def savefig(path: Path, close: bool = False):
+def savefig(path: Path, close: bool = True):
     """Save figure (and log save directory)"""
 
     plt.savefig(path)
     print(f"Saved figure: {path}")
-    
+
     if close:
         plt.clf()
         plt.close()

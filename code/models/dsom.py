@@ -183,7 +183,7 @@ class DSOM(Model):
 
         # Preinitialize VAE
         vae = ProbVAE.from_hyperparameters(**hypr.pop("vae"))
-        som = SOM(**hypr.pop("vae"))
+        som = SOM(**hypr.pop("som"))
         predictor = MultiVariablePredictor.from_hyperparameters(**hypr.pop("predictor"))
 
         hyperparameters = {**ckp["hyperparameters"], **overwrite}
