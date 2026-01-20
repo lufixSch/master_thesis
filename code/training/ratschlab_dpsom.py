@@ -767,8 +767,8 @@ def main():
         data, lengths=[conf.train_split, 1 - conf.train_split], generator=data_generator
     )
 
-    train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
-    val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
+    train_loader = DataLoader(train_subset, shuffle=False, batch_size=conf.batch_size)
+    val_loader = DataLoader(val_subset, shuffle=False, batch_size=conf.batch_size)
     data_shape = data[0][0].shape
 
     # Initialize TensorBoard writer
