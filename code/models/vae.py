@@ -6,7 +6,7 @@ from torch import Tensor, nn
 from torch.nn.functional import softplus
 
 from .distributions import IndependentNormal
-from .base import Model
+from .base import Model, Identity
 from .losses import temporal_smoothness_loss
 from .encoder_decoder import EncoderDecoder
 from .grn import GRN
@@ -383,7 +383,7 @@ class MultimodalProbVAE(ProbVAE):
         kl_weight: float,
         ts_weight: float,
         device: str = "cpu",
-        **_
+        **_,
     ) -> None:
         super(MultimodalProbVAE, self).__init__(base, kl_weight, ts_weight, device)
 
@@ -516,7 +516,7 @@ class ConditionalProbVae(MultimodalProbVAE):
                 norm="layer",
             )
             if gated
-            else nn.Identity()
+            else Identity()
         )
 
         self.latent_grn = (
@@ -527,7 +527,7 @@ class ConditionalProbVae(MultimodalProbVAE):
                 norm="layer",
             )
             if gated
-            else nn.Identity()
+            else Identity()
         )
 
     def encode(self, x: Tensor, s: Tensor) -> IndependentNormal:

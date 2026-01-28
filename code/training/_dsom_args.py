@@ -277,7 +277,6 @@ def hyperparameters(parser: ArgumentParser):
     parser.add_argument(
         "--norm",
         type=str,
-        default="layer",
         choices=["batch", "layer"],
         help="Adds layer- or batchnorm to encoder",
     )

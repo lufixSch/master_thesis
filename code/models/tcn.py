@@ -4,7 +4,7 @@ from .base import ResidualBlock, NormVariant
 from .encoder_decoder import EncoderDecoder
 
 
-class TCMBlock(ResidualBlock):
+class TCNBlock(ResidualBlock):
     """Temporal Convolution Block"""
 
     def __init__(
@@ -45,7 +45,7 @@ class TCMBlock(ResidualBlock):
         return self.activation2(y)
 
 
-class TCMTransposeBlock(ResidualBlock):
+class TCNTransposeBlock(ResidualBlock):
     """Temporal Convolution Block for the decoder"""
 
     def __init__(
@@ -86,7 +86,7 @@ class TCMTransposeBlock(ResidualBlock):
         return self.activation2(y)
 
 
-class TCMEncoderDecoder(EncoderDecoder):
+class TCNEncoderDecoder(EncoderDecoder):
     """Temporal convolutional network based encoder/decoder module"""
 
     def __init__(
@@ -116,7 +116,7 @@ class TCMEncoderDecoder(EncoderDecoder):
             skip_con (bool): Whether to use residual connections for each block or not.
             conditional_dims (list[int]): A list of dimensions for the hidden layers of the conditional projection.
         """
-        super(TCMEncoderDecoder, self).__init__()
+        super(TCNEncoderDecoder, self).__init__()
 
         self.latent_dim = latent_dim
         self.input_channels = input_channels
@@ -125,8 +125,9 @@ class TCMEncoderDecoder(EncoderDecoder):
         self.kernel_size = kernel_size
         self.layer_dims = layer_dims
         self.dropout = dropout
-        self.norm_type = norm
         self.skip_con = skip_con
+        self.norm_type = norm
+        self.conditional_dims = conditional_dims
 
         # Build conditional embedder
         self.cond_proj_out_dim = 0
@@ -144,7 +145,7 @@ class TCMEncoderDecoder(EncoderDecoder):
             dilation = 2**i  # TODO: Add manual definition and overflow
 
             encoder_layers.append(
-                TCMBlock(
+                TCNBlock(
                     current_dim,
                     dim,
                     dropout,
@@ -168,7 +169,7 @@ class TCMEncoderDecoder(EncoderDecoder):
             dilation = 2 ** (len(layer_dims) - 1 - i)
 
             decoder_layers.append(
-                TCMTransposeBlock(
+                TCNTransposeBlock(
                     current_dim,
                     dim,
                     None,
@@ -226,5 +227,5 @@ class TCMEncoderDecoder(EncoderDecoder):
             "dropout": self.dropout,
             "norm": self.norm_type,
             "skip_con": self.skip_con,
-            "conditional_dims": self.cond_proj_out_dim,
+            "conditional_dims": self.conditional_dims,
         }

@@ -22,7 +22,7 @@ class FcnnBlock(ResidualBlock):
         self.network = nn.Sequential(
             nn.Linear(in_dim, out_dim),
             nn.LeakyReLU(),
-            self.Dropout(dropout),
+            self.Dropout(dropout or 0),
             self.Norm(out_dim),
         )
 

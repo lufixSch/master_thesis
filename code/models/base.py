@@ -83,7 +83,7 @@ class Model(nn.Module):
                 layer.append(nn.Dropout(dropout))
 
             if norm == "batch":
-                layer.append(nn.BatchNorm1d(dim))
+                layer.append(BatchNorm(dim))
             elif norm == "layer":
                 layer.append(nn.LayerNorm(dim))
 
@@ -104,7 +104,7 @@ class ModelBlock(nn.Module):
         super().__init__()
 
         self.Norm = (
-            nn.BatchNorm1d
+            BatchNorm
             if norm == "batch"
             else nn.LayerNorm
             if norm == "layer"
@@ -148,3 +148,27 @@ class ResidualBlock(ModelBlock, ABC):
             return self.final_activation(out + res)
 
         return out
+
+
+class BatchNorm(nn.Module):
+    """BatchNorm1d wrapper which allows (N, L, C) as input instead of (N, C, L)"""
+
+    def __init__(self, num_features: int) -> None:
+        super().__init__()
+
+        self.num_features = num_features
+        self.norm = nn.BatchNorm1d(num_features)
+
+    def forward(self, x: Tensor) -> Tensor:
+        x = x.transpose(1, 2)
+        x = self.norm(x)
+        return x.transpose(1, 2)
+
+class Identity(nn.Module):
+    """Identity, that takes more than one positional argument but only returns the first"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__()
+
+    def forward(self, x: Tensor, *args, **kwargs) -> Tensor:
+        return x

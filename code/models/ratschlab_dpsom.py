@@ -76,11 +76,14 @@ class RatschlabDPSOM(Model):
             FCNNEncoderDecoder(
                 input_length,
                 input_channels,
+                0,
                 latent_dim,
                 [500, 500, 2000],
                 dropout,
+                "batch",
             ),
             kl_weight,
+            0.0,
             device,
         )
         self.encode = self.vae.encode

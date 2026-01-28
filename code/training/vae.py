@@ -29,7 +29,7 @@ from ..models import (
     EncoderDecoder,
     FCNNEncoderDecoder,
     RnnEncoderDecoder,
-    TCMEncoderDecoder,
+    TCNEncoderDecoder,
     RetNetEncoderDecoder,
     MultimodalLstmEncoderDecoder,
     RnnFormerEncoderDecoder,
@@ -123,7 +123,7 @@ def get_type_specific_args(args: Namespace) -> dict[str, Any]:
             "hidden_dim": args.hidden_dim,
             "proj_dims": args.proj_dims,
         }
-    if args.type == TCMEncoderDecoder.__name__:
+    if args.type == TCNEncoderDecoder.__name__:
         return {
             "layer_dims": args.layer_dims,
             "kernel_size": args.kernel_size,
@@ -514,29 +514,41 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
     """Build encoder/decoder specific parameter variations for parameter tuning"""
 
     if args.type == FCNNEncoderDecoder.__name__:
-        return {"layer_dims": suggest_layer_dims("layer_dims", 1, 5, 100, 1000, trial)}
+        return {
+            "layer_dims": [
+                500
+            ],  # suggest_layer_dims("layer_dims", 1, 5, 100, 1000, trial)
+        }
     if args.type == RnnEncoderDecoder.__name__:
         return {
-            "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
-            "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
-            "num_layers": trial.suggest_int("num_layers", 1, 5),
+            "rnn_type": "lstm", # trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
+            "hidden_dim": 300, # trial.suggest_int("hidden_dim", 50, 500),
+            "num_layers": 2, # trial.suggest_int("num_layers", 1, 5),
         }
     if args.type == MultimodalLstmEncoderDecoder.__name__:
         return {
-            "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
+            "hidden_dim": trial.suggest_int("hidden_dim", 50, 500),
             "num_layers": trial.suggest_int("num_layers", 1, 5),
             "static_layers": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
         }
     if args.type == RnnFormerEncoderDecoder.__name__:
         return {
-            "rnn_type": trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
-            "hidden_dim": trial.suggest_int("hidden_dim", 100, 1000),
-            "proj_dims": suggest_layer_dims("static_layers", 1, 5, 50, 1000, trial),
+            "rnn_type": "lstm", # trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
+            "hidden_dim": 500, # trial.suggest_int("hidden_dim", 50, 500),
+            "proj_dims": [100], # suggest_layer_dims("proj_dims", 1, 5, 50, 1000, trial),
         }
-    if args.type == TCMEncoderDecoder.__name__:
+    if args.type == TCNEncoderDecoder.__name__:
         return {
-            "layer_dims": suggest_layer_dims("layer_dims", 1, 5, 100, 1000, trial),
-            "kernel_size": trial.suggest_int("num_layers", 2, 20),
+            "layer_dims": [300], # suggest_layer_dims("layer_dims", 1, 5, 100, 1000, trial),
+            "kernel_size": 4, # trial.suggest_int("kernel_size", 2, 20),
+        }
+    if args.type == RetNetEncoderDecoder.__name__:
+        return {
+            "hidden_dim": 360, # trial.suggest_categorical(
+            #     "hidden_dim", [60, 120, 180, 240, 360, 480]
+            # ),
+            "proj_dims": [800, 200], # suggest_layer_dims("proj_dims_layers", 1, 5, 50, 1000, trial),
+            "heads": 5, # trial.suggest_categorical("heads", [2, 3, 5, 10]),
         }
 
     raise ValueError(f"Unknown EncoderDecoder: {args.type}")
@@ -546,7 +558,7 @@ def tune():
     parser = ArgumentParser(description="Tune VAE Hyperparameters with Optuna")
 
     parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "tune" / "vae")
-    parser.add_argument("--trials", type=int, default=100)
+    parser.add_argument("--trials", type=int, default=100) 
     parser.add_argument("--jobs", type=int, default=100)
 
     cli_args.default(parser)
@@ -579,34 +591,34 @@ def tune():
         conf = VaeTrainingConfig(
             random_seed=args.seed,
             train_split=args.train_split,
-            batch_size=trial.suggest_categorical("batch_size", [50, 100, 300, 400]),
+            batch_size=50,  # trial.suggest_int("batch_size", 20, 300),
             epochs=args.epochs,
-            latent_dim=trial.suggest_categorical("latent_dim", [20, 30, 50, 100, 120]),
-            learning_rate=trial.suggest_float("learning_rate", 1e-5, 3e-3),
-            decay_factor=trial.suggest_float("decay_factor", 0.9, 1.0),
-            decay_steps=trial.suggest_int("decay_steps", 1, 20),
-            skip_connections=trial.suggest_categorical(
-                "skip_connections", [True, False]
-            ),
-            kl_weight=trial.suggest_float("kl_weight", 0, 1e-2),
-            kl_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),
-            kl_anneal_time=trial.suggest_int("kl_anneal_time", 50, 800),
-            kl_anneal_warmup=trial.suggest_int("kl_anneal_warmup", 0, 50),
-            ts_weight=trial.suggest_float("kl_weight", 0, 1),
-            ts_weight_max=trial.suggest_float("kl_weight_max", 0.01, 1.0),
-            ts_anneal_time=trial.suggest_int("kl_anneal_time", 50, 800),
-            ts_anneal_warmup=trial.suggest_int("kl_anneal_warmup", 0, 50),
-            dropout=trial.suggest_float("dropout", 0, 0.5),
+            latent_dim=50,  # trial.suggest_categorical("latent_dim", [20, 30, 50, 100, 120]),
+            learning_rate=0.001,  # trial.suggest_float("learning_rate", 1e-5, 3e-3),
+            decay_factor=0.95,  # trial.suggest_float("decay_factor", 0.9, 1.0),
+            decay_steps=5,  # trial.suggest_int("decay_steps", 1, 20),
+            skip_connections=True,  # trial.suggest_categorical(
+            #    "skip_connections", [True, False]
+            # ),
+            kl_weight=0,  # trial.suggest_float("kl_weight", 0, 1e-2),
+            kl_weight_max=1.00,  # trial.suggest_float("kl_weight_max", 0.01, 1.0),
+            kl_anneal_time=200,  # trial.suggest_int("kl_anneal_time", 50, 800),
+            kl_anneal_warmup=10,  # trial.suggest_int("kl_anneal_warmup", 0, 50),
+            ts_weight=0,  # trial.suggest_float("kl_weight", 0, 1),
+            ts_weight_max=0,  # trial.suggest_float("kl_weight_max", 0.01, 1.0),
+            ts_anneal_time=200,  # trial.suggest_int("kl_anneal_time", 50, 800),
+            ts_anneal_warmup=0,  # trial.suggest_int("kl_anneal_warmup", 0, 50),
+            dropout=0.1,  # trial.suggest_float("dropout", 0, 0.5),
             encoder_decoder_type=args.type,
             conditional_layers=suggest_layer_dims(
                 "conditional_layers", 1, 3, 5, 100, trial
             ),
             type_specific=get_type_specific_ranges(args, trial),
-            max_gradient=trial.suggest_float("max_gradient", 0.1, 100, log=True),
-            norm=cast(
-                Literal["batch", "layer"] | None,
-                trial.suggest_categorical("norm", ["layer", None]),
-            ),
+            max_gradient=1.0,  # trial.suggest_float("max_gradient", 0.1, 100, log=True),
+            norm=None,  # cast(
+            #     Literal["batch", "layer"] | None,
+            #     trial.suggest_categorical("norm", ["layer", None]),
+            # ),
             conditional=args.conditional,
             gated=args.gated,
             use_static=not args.no_static,

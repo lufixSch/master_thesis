@@ -19,7 +19,7 @@ from .encoder_decoder import (
 )
 from .fcnn import FCNNEncoderDecoder
 from .rnn import RnnEncoderDecoder, RnnFormerEncoderDecoder
-from .tcm import TCMEncoderDecoder
+from .tcn import TCNEncoderDecoder
 from .retnet import RetNetEncoderDecoder
 from .prediction import MultiVariablePredictor, DeepMultiVariablePredictor, Classifier, Predictor, Regressor
 
@@ -37,7 +37,7 @@ __all__ = [
     "RnnEncoderDecoder",
     "MultimodalLstmEncoderDecoder",
     "RnnFormerEncoderDecoder",
-    "TCMEncoderDecoder",
+    "TCNEncoderDecoder",
     "RetNetEncoderDecoder",
     "EncoderDecoder",
     "SOM",

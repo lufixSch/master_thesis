@@ -974,7 +974,7 @@ def main():
     train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
     val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
 
-    balanced_train_loader = None,
+    balanced_train_loader = None
     balanced_val_loader = None
     if conf.ft_balanced is not None:
         train_sampler = eICUImbalancedSampler(train_subset, label_idx=conf.ft_balanced)
@@ -1007,3 +1007,7 @@ def main():
         balanced_val_loader=balanced_val_loader,
         balanced_train_loader=balanced_train_loader,
     )
+
+
+def batch():
+    """Train a batch of DSOM models"""
