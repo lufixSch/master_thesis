@@ -12,7 +12,7 @@ from ..const import DATA_DIR, MODEL_DIR
 from ._vae_args import model_specific
 from ._som_args import kernel as som_kernel
 
-__all__ = ["model_specific"]
+__all__ = ["default", "hyperparameters", "model_specific", "kernel", "batch_args"]
 
 
 def default(parser: ArgumentParser):
@@ -86,7 +86,7 @@ def default(parser: ArgumentParser):
     parser.add_argument(
         "--ft-balanced",
         type=int,
-        help="Index specifying which label to use for finetuning with balanced data (if none is provided unbalanced dataset will be used)"
+        help="Index specifying which label to use for finetuning with balanced data (if none is provided unbalanced dataset will be used)",
     )
 
 
@@ -293,3 +293,18 @@ def kernel(parser: ArgumentParser):
     """SOM Kernel arguments"""
 
     som_kernel(parser, prefix="som-")
+
+
+def batch_args(parser: ArgumentParser):
+    """Batch training arguments"""
+
+    parser.add_argument(
+        "--runs", type=int, default=3, help="Number of training runs to execute"
+    )
+    parser.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        help="List of seeds to use for each run (overrides --runs)",
+    )
+    parser.add_argument("--jobs", type=int, default=1, help="Number of parallel jobs")

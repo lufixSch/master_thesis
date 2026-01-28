@@ -9,6 +9,10 @@ from optuna import Trial
 import optuna
 from tqdm import tqdm
 from dataclasses import dataclass
+from functools import partial
+from multiprocessing import Pool
+import sys
+from random import randint
 
 import torch
 from torch.utils.data import DataLoader, random_split
@@ -1009,5 +1013,217 @@ def main():
     )
 
 
+def _run_single_batch_job(
+    base_model_dir: Path,
+    base_log_dir: Path,
+    conf: DSOMTrainingConfig,
+    label_config: dict,
+    data_path: Path,
+    run_index: int,
+    device: str,
+    debug: bool,
+    skip_vae: bool,
+    skip_som: bool,
+    skip_joint: bool,
+    skip_ft: bool,
+):
+    """Execute a single DSOM training run as part of a batch"""
+    run_dir = base_model_dir / str(run_index)
+    run_log_dir = base_log_dir / str(run_index)
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    run_log_dir.mkdir(parents=True, exist_ok=True)
+
+    conf.save(run_dir / "training_config.json", overwrite=True)
+
+    print(f"\n{'=' * 50}")
+    print(f"Run {run_index} with seed {conf.random_seed}")
+    print(f"{'=' * 50}\n")
+
+    print("Training Configuration:")
+    print("-" * 30)
+    print(conf.display())
+    print("-" * 30 + "\n")
+
+    with open(run_dir / "label_config.json", "w") as f:
+        json.dump(label_config, f, indent=2)
+
+    data_generator = torch_deterministic(conf.random_seed)
+
+    data = eICUDataset(data_path)
+    train_subset, val_subset = random_split(
+        data,
+        lengths=[conf.train_split, 1 - conf.train_split],
+        generator=data_generator,
+    )
+
+    train_loader = DataLoader(train_subset, shuffle=True, batch_size=conf.batch_size)
+    val_loader = DataLoader(val_subset, shuffle=True, batch_size=conf.batch_size)
+
+    balanced_train_loader = None
+    balanced_val_loader = None
+    if conf.ft_balanced is not None:
+        train_sampler = eICUImbalancedSampler(train_subset, label_idx=conf.ft_balanced)
+        val_sampler = eICUImbalancedSampler(val_subset, label_idx=conf.ft_balanced)
+        balanced_train_loader = DataLoader(
+            train_subset, sampler=train_sampler, batch_size=conf.batch_size
+        )
+        balanced_val_loader = DataLoader(
+            val_subset, sampler=val_sampler, batch_size=conf.batch_size
+        )
+
+    writer = SummaryWriter(run_log_dir)
+
+    print(f"Starting Training on device: {device}")
+    train_dsom_full(
+        conf,
+        label_config,
+        train_loader,
+        val_loader,
+        writer,
+        run_dir,
+        skip_vae,
+        skip_som,
+        skip_joint,
+        skip_ft,
+        device=device,
+        debug=debug,
+        balanced_val_loader=balanced_val_loader,
+        balanced_train_loader=balanced_train_loader,
+    )
+
+
 def batch():
     """Train a batch of DSOM models"""
+    parser = ArgumentParser(description="Batch training pipeline for deep SOM model")
+
+    cli_args.default(parser)
+    cli_args.hyperparameters(parser)
+    cli_args.model_specific(parser)
+    cli_args.kernel(parser)
+    cli_args.batch_args(parser)
+
+    args = parser.parse_args()
+
+    base_model_dir: Path = Path(args.model_dir) / args.name
+    base_log_dir: Path = LOG_DIR / "dsom" / args.name
+
+    base_model_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.train_split > 1 or args.train_split < 0:
+        raise ValueError("--train-split needs to be between 0 and 1")
+
+    if args.from_config:
+        base_conf = DSOMTrainingConfig.load(args.from_config)
+    else:
+        base_conf = DSOMTrainingConfig(
+            random_seed=args.seed,
+            train_split=args.train_split,
+            batch_size=args.batch_size,
+            epochs=args.epochs,
+            latent_dim=args.latent_dim,
+            som_dim=(args.som_dim, args.som_dim),
+            vae_epochs=args.vae_epochs,
+            som_epochs=args.som_epochs,
+            ft_epochs=args.ft_epochs,
+            learning_rate=args.learning_rate,
+            decay_factor=args.decay_factor,
+            decay_steps=args.decay_steps,
+            ft_learning_rate=args.ft_learning_rate,
+            ft_decay_factor=args.ft_decay_factor,
+            ft_decay_steps=args.ft_decay_steps,
+            sample_z=args.sample_z,
+            skip_connections=args.skip_connections,
+            som_learning_rate=args.som_lr,
+            som_decay_factor=args.som_decay_factor,
+            som_decay_steps=args.som_decay_steps,
+            som_kernel=args.som_kernel,
+            som_kernel_params=get_kernel_args(args, prefix="som_"),
+            pred_hidden_dims=args.pred_hidden_dims,
+            theta=args.theta,
+            eta=args.eta,
+            kl_weight=args.kl_weight,
+            kl_weight_max=args.kl_weight_max,
+            kl_anneal_time=args.kl_anneal_time,
+            kl_anneal_warmup=args.kl_anneal_warmup,
+            ts_weight=args.ts_weight,
+            ts_weight_max=args.ts_weight_max,
+            ts_anneal_time=args.ts_anneal_time,
+            ts_anneal_warmup=args.ts_anneal_warmup,
+            dropout=args.dropout,
+            encoder_decoder_type=args.type,
+            type_specific=get_type_specific_args(args),
+            conditional_layers=args.conditional_layers,
+            max_gradient=args.max_gradient,
+            norm=args.norm,
+            conditional=args.conditional,
+            gated=args.gated,
+            use_static=not args.no_static,
+            ft_balanced=args.ft_balanced,
+        )
+
+    label_config_path: Path = args.label_config or base_model_dir / "label_config.json"
+    if label_config_path.exists():
+        with open(label_config_path, "r") as f:
+            label_config = json.load(f)
+    else:
+        label_config = DEFAULT_LABEL_CONFIG
+
+    data_path = Path(args.data)
+    device = args.device
+    debug = args.debug
+    skip_vae = args.skip_vae
+    skip_som = args.skip_som
+    skip_joint = args.skip_joint
+    skip_ft = args.skip_ft
+
+    if args.seeds:
+        seeds = args.seeds
+        if args.runs != 3:
+            print(f"Warning: --runs ({args.runs}) ignored because --seeds provided")
+    else:
+        seeds = [randint(0, sys.maxsize * 2 + 1) for _ in range(args.runs)]
+
+    configs = []
+    for seed in seeds:
+        conf_dict = base_conf.__dict__.copy()
+        conf_dict["random_seed"] = seed
+        configs.append(DSOMTrainingConfig(**conf_dict))
+
+    print(f"Starting batch training with {len(seeds)} runs")
+    print(f"Parallel jobs: {args.jobs}\n")
+
+    torch.multiprocessing.set_start_method("spawn")
+    with Pool(processes=args.jobs) as pool:
+        pool.starmap(
+            _run_single_batch_job,
+            [
+                (
+                    base_model_dir,
+                    base_log_dir,
+                    conf,
+                    label_config,
+                    data_path,
+                    run_index,
+                    device,
+                    debug,
+                    skip_vae,
+                    skip_som,
+                    skip_joint,
+                    skip_ft,
+                )
+                for run_index, conf in enumerate(configs)
+            ],
+        )
+
+    batch_summary = {
+        "base_config": base_conf.__dict__,
+        "seeds": seeds,
+    }
+
+    with open(base_model_dir / "batch_summary.json", "w") as f:
+        json.dump(batch_summary, f, indent=2)
+
+    print(f"\n{'=' * 50}")
+    print("Batch training completed!")
+    print(f"{'=' * 50}\n")

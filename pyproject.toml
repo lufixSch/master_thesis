@@ -35,6 +35,8 @@ train_dpsom = "rlhpd.training.dpsom:main"
 train_ratschlab_dpsom = "rlhpd.training.ratschlab_dpsom:main"
 train_ratschlab_tdpsom = "rlhpd.training.ratschlab_tdpsom:main"
 
+train_dsom_batch = "rlhpd.training.dsom:batch"
+
 tune_vae = "rlhpd.training.vae:tune"
 tune_predictor = "rlhpd.training.prediction:tune"
 
