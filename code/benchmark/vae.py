@@ -40,13 +40,22 @@ def display_vae(
     x_hat = model.decode(z, input_static).mean
 
     mean_predictor = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
-    reconstruction_error(
+    mean_reconstruction_error, median_reconstruction_error = reconstruction_error(
         input.flatten(0, 1).cpu().numpy(),
         x_hat.flatten(0, 1).cpu().numpy(),
         mean_predictor,
     )
     savefig(save_dir / "reconstruction_error.pdf")
-    plt.clf()
+
+    savemetrics(
+        save_dir / "reconstruction.json",
+        {
+            "error": {
+                "mean": mean_reconstruction_error,
+                "median": median_reconstruction_error,
+            },
+        },
+    )
 
     ## Latent Space
     mortality_rate = labels[:, -24:, :4].flatten(0, 1).cpu().numpy().sum(axis=1)
@@ -57,7 +66,7 @@ def display_vae(
     apache_clim = np.min(apache_score), np.max(apache_score)
 
     pca_embeddings, pca, pca_limits = latent_space_pca(
-        z_flat.numpy(), mortality_rate, components=4
+        z_flat.numpy(), mortality_rate, components=2
     )
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()

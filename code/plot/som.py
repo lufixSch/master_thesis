@@ -13,8 +13,6 @@ def labeled_som(
     dim: tuple[int, int],
     title: str = "SOM Grid",
     mean: bool = True,
-    normalize: bool = False,
-    scale: bool = True,
 ):
     """plot the SOM grid with a color indicating the average label value for the centroid
 
@@ -36,14 +34,6 @@ def labeled_som(
 
     if mean:
         grid = np.divide(grid, cnt)
-
-    if normalize:
-        min = np.nanmin(grid)
-        max = np.nanmax(grid)
-        grid = (grid - min) / (max - min)
-
-    if scale:
-        grid = grid * np.nanmax(labels)
 
     plt.imshow(
         grid,

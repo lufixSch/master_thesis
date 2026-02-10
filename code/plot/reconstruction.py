@@ -6,31 +6,48 @@ import numpy as np
 
 def reconstruction_error(
     original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray
-):
+) -> tuple[float, float]:
     """Plot reconstruction error between original and reconstructed data using box plots.
 
     Args:
         original (np.ndarray): Original input data.
         reconstructed (np.ndarray): Reconstructed data from the model.
+
+    Returns:
+        tuple[float, float, float, float]: A tuple containing
+            - the mean square reconstruction error
+            - the median square reconstruction error
     """
 
     # Calculate the error and average over features
-    error = np.mean(np.square(original - reconstructed), axis=1)
+    square_error = np.square(original - reconstructed)
+    reconstruction_error = np.mean(square_error, axis=1)
 
     mean_prediction_error = np.mean(np.square(original - mean), axis=1)
-    error = np.column_stack((error, mean_prediction_error))
+    error = np.column_stack((reconstruction_error, mean_prediction_error))
 
     # Create box plot of reconstruction error
     plt.boxplot(error, showfliers=False)
     plt.title("Reconstruction Error")
     plt.ylabel("Mean Error over all Features")
-    plt.xticks([1, 2], ["Reconstruction Error", "Mean Prediction Error"])
+    plt.xticks(
+        [1, 2],
+        [
+            "Reconstruction Error",
+            "Mean Prediction Error",
+        ],
+    )
     plt.grid(True)
 
     ylim = plt.ylim()
     plt.ylim(0, ylim[1])
 
     plt.tight_layout()
+
+    return (
+        float(np.mean(reconstruction_error)),
+        float(np.median(reconstruction_error)),
+    )
 
 
 def reconstruction_sequence(

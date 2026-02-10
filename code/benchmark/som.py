@@ -82,20 +82,6 @@ def som_centroid_labels(centroids: np.ndarray, som_labels: np.ndarray):
     return som_labels[centroids[:, 0], centroids[:, 1]]
 
 
-def som_morans_i(
-    centroids: np.ndarray,
-    labels: np.ndarray,
-    som: np.ndarray,
-    dim: tuple[int, int],
-):
-    """Calculate morans I for a SOM"""
-
-    node_labels = som_labels(centroids, labels, dim)
-    weights = som_morans_i_weights(dim)
-
-    return morans_i(node_labels.flatten(), weights)
-
-
 def display_som_clustering(
     name: str,
     title: str,
@@ -128,8 +114,6 @@ def display_som_clustering(
         train_labels,
         dim=som_dim,
         title=title,
-        normalize=False,
-        scale=False,
     )
     savefig(save_dir / f"{name}.pdf")
 

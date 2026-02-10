@@ -73,5 +73,5 @@ def title_from_column(column_name: str):
         look_ahead = None
 
     return " ".join(parts).title() + (
-        f"({look_ahead}h look ahead)" if look_ahead else ""
+        f" ({look_ahead}h look ahead)" if look_ahead else ""
     )
