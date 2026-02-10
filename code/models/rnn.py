@@ -1,6 +1,7 @@
 from typing import Literal, TypeAlias
 
 from torch import Tensor, nn
+import torch
 from .base import ResidualBlock, NormVariant
 from .encoder_decoder import EncoderDecoder
 
@@ -50,8 +51,17 @@ class RnnBlock(ResidualBlock):
             nn.Linear(hidden_dim, out_dim) if out_dim != hidden_dim else nn.Identity()
         )
 
-    def _forward(self, x: Tensor, h: Tensor | None) -> Tensor:
+    def _forward(self, x: Tensor, h: tuple[Tensor, Tensor] | Tensor | None) -> Tensor:
         x = self.in_proj(x)
+
+        if h is None:
+            if isinstance(self.rnn, nn.LSTM):
+                h = (
+                    torch.rand(1, x.shape[0], x.shape[-1]).to(x.device),
+                    torch.rand(1, x.shape[0], x.shape[-1]).to(x.device),
+                )
+            else:
+                h = torch.rand(1, x.shape[0], x.shape[-1]).to(x.device)
 
         y, _ = self.rnn(self.norm(x), h)
 
@@ -122,6 +132,15 @@ class RnnFormerBlock(ResidualBlock):
 
     def _forward(self, x: Tensor, h: tuple[Tensor, Tensor] | Tensor | None) -> Tensor:
         x = self.in_proj(x)
+
+        if h is None:
+            if isinstance(self.rnn, nn.LSTM):
+                h = (
+                    torch.rand(1, x.shape[0], x.shape[-1]).to(x.device),
+                    torch.rand(1, x.shape[0], x.shape[-1]).to(x.device),
+                )
+            else:
+                h = torch.rand(1, x.shape[0], x.shape[-1]).to(x.device)
 
         y, _ = self.rnn(self.norm1(x), h)
 
