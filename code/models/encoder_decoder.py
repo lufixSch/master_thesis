@@ -1,8 +1,7 @@
-from typing import Literal, Self
+from typing import Literal
 from abc import ABC, abstractmethod
 
 from torch import Tensor, nn
-import torch
 
 from .base import Model
 

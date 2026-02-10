@@ -202,17 +202,11 @@ class RnnEncoderDecoder(EncoderDecoder):
         self.conditional_dims = conditional_dims
 
         # Conditional projection
+        self.cond_proj_out_dim = 0
         if self.input_channels_static:
-            cond_proj, cond_proj_out_dim = self.build_mlp(
+            self.cond_proj, self.cond_proj_out_dim = self.build_mlp(
                 input_channels_static,
                 conditional_dims,
-            )
-
-            self.cond_proj = cond_proj.append(
-                nn.Linear(
-                    cond_proj_out_dim,
-                    (2 if rnn_type == "lstm" else 1) * hidden_dim,
-                )
             )
 
         # Encoder RNN
@@ -274,20 +268,36 @@ class RnnEncoderDecoder(EncoderDecoder):
     def encode(
         self, x: Tensor, s: Tensor | None = None, c: Tensor | None = None
     ) -> Tensor:
-        h = self.get_hidden_state(c) if c is not None else None
+        if self.input_channels_static:
+            if c is not None:
+                c = c.unsqueeze(1).repeat(1, x.shape[1], 1)
+            else:
+                c = torch.zeros(x.shape[0], x.shape[1], self.cond_proj_out_dim).to(
+                    x.device
+                )
+
+            x = torch.concat([x, c], dim=-1)
 
         for layer in self.encoder:
-            x = layer(x, h)
+            x = layer(x)
 
         return x
 
     def decode(
         self, z: Tensor, c: Tensor | None = None
     ) -> tuple[Tensor, Tensor | None]:
-        h = self.get_hidden_state(c) if c is not None else None
+        if self.input_channels_static:
+            if c is not None:
+                c = c.unsqueeze(1).repeat(1, z.shape[1], 1)
+            else:
+                c = torch.zeros(z.shape[0], z.shape[1], self.cond_proj_out_dim).to(
+                    z.device
+                )
+
+            z = torch.concat([z, c], dim=-1)
 
         for layer in self.decoder:
-            z = layer(z, h)
+            z = layer(z)
 
         return z, None
 
@@ -358,17 +368,11 @@ class RnnFormerEncoderDecoder(RnnEncoderDecoder):
         self.conditional_dims = conditional_dims
 
         # Conditional projection
-        if self.input_channels_static:
-            cond_proj, cond_proj_out_dim = self.build_mlp(
+        self.cond_proj_out_dim = 0
+        if input_channels_static:
+            self.cond_proj, self.cond_proj_out_dim = self.build_mlp(
                 input_channels_static,
                 conditional_dims,
-            )
-
-            self.cond_proj = cond_proj.append(
-                nn.Linear(
-                    cond_proj_out_dim,
-                    (2 if rnn_type == "lstm" else 1) * hidden_dim,
-                )
             )
 
         # Encoder RNN
