@@ -9,7 +9,7 @@ from .distributions import IndependentNormal
 from .base import Model, Identity
 from .losses import temporal_smoothness_loss
 from .encoder_decoder import EncoderDecoder
-from .grn import VariableSelection, GRN
+from .grn import GRN
 
 
 class VAE(Model):
