@@ -180,6 +180,14 @@ def hyperparameters(parser: ArgumentParser):
         help="Dimensions of the hidden layers for embedding the static data as condition (Only used when `--conditional` is set)",
     )
 
+    parser.add_argument(
+        "--gate-dropout",
+        type=float,
+        default=0.0,
+        help="Dropout in the GRN (Only used when `--gated` is set)",
+    )
+
+
 
 def model_specific(parser: ArgumentParser):
     """Model specific hyperparameters"""

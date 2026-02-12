@@ -36,7 +36,8 @@ def display_vae(
     """Display different VAE metrics"""
 
     ## Reconstruction Error
-    z = model.encode(input, input_static).mean
+    z_dist  = model.encode(input, input_static)
+    z = z_dist.mean
     x_hat = model.decode(z, input_static).mean
 
     mean_predictor = train_input.mean(dim=0).mean(dim=0).cpu().numpy()
@@ -138,8 +139,7 @@ def display_vae(
     z_metrics = {
         "z_mean": z.mean().item(),
         "z_std": z.std().item(),
-        "z_mean_per_dim": z_flat.mean(dim=0).tolist(),
-        "z_std_per_dim": z_flat.std(dim=0).tolist(),
+        "kl_div": z_dist.kl_div().mean().item()
     }
     savemetrics(save_dir / "latent_space.json", z_metrics)
 

@@ -27,7 +27,7 @@ class GRN(ModelBlock):
         self.W2 = nn.Linear(dim, hidden_dim, bias=True)
         self.W3 = nn.Linear(c_dim, hidden_dim, bias=False)
 
-        self.dropout = self.Dropout(dropout)
+        self.dropout = self.Dropout(dropout or 0)
 
         self.norm = self.Norm(dim)
         self.glu = nn.GLU(dim=-1)

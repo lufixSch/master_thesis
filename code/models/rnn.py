@@ -51,7 +51,9 @@ class RnnBlock(ResidualBlock):
             nn.Linear(hidden_dim, out_dim) if out_dim != hidden_dim else nn.Identity()
         )
 
-    def _forward(self, x: Tensor, h: tuple[Tensor, Tensor] | Tensor | None) -> Tensor:
+    def _forward(
+        self, x: Tensor, h: tuple[Tensor, Tensor] | Tensor | None = None
+    ) -> Tensor:
         x = self.in_proj(x)
 
         if h is None:
@@ -122,15 +124,17 @@ class RnnFormerBlock(ResidualBlock):
         self.proj = nn.Sequential(
             nn.Linear(hidden_dim, proj_dim),
             nn.LeakyReLU(),
-            self.Dropout(dropout),
+            self.Dropout(dropout or 0),
             nn.Linear(proj_dim, out_dim),
-            self.Dropout(dropout),
+            self.Dropout(dropout or 0),
         )
 
         self.norm1 = self.Norm(hidden_dim)
         self.norm2 = self.Norm(out_dim)
 
-    def _forward(self, x: Tensor, h: tuple[Tensor, Tensor] | Tensor | None) -> Tensor:
+    def _forward(
+        self, x: Tensor, h: tuple[Tensor, Tensor] | Tensor | None = None
+    ) -> Tensor:
         x = self.in_proj(x)
 
         if h is None:
@@ -211,7 +215,7 @@ class RnnEncoderDecoder(EncoderDecoder):
 
         # Encoder RNN
         self.encoder = nn.ModuleList()
-        current_dim = input_channels
+        current_dim = input_channels + self.cond_proj_out_dim
         for _ in range(num_layers):
             self.encoder.append(
                 RnnBlock(
@@ -231,7 +235,7 @@ class RnnEncoderDecoder(EncoderDecoder):
 
         # Decoder RNN
         self.decoder = nn.ModuleList()
-        current_dim = latent_dim
+        current_dim = latent_dim + self.cond_proj_out_dim
         for _ in range(num_layers):
             self.decoder.append(
                 RnnBlock(
@@ -377,7 +381,7 @@ class RnnFormerEncoderDecoder(RnnEncoderDecoder):
 
         # Encoder RNN
         self.encoder = nn.ModuleList()
-        current_dim = input_channels
+        current_dim = input_channels + self.cond_proj_out_dim
         for proj in proj_dims:
             self.encoder.append(
                 RnnFormerBlock(
@@ -398,7 +402,7 @@ class RnnFormerEncoderDecoder(RnnEncoderDecoder):
 
         # Decoder RNN
         self.decoder = nn.ModuleList()
-        current_dim = latent_dim
+        current_dim = latent_dim + self.cond_proj_out_dim
         for proj in reversed(proj_dims):
             self.decoder.append(
                 RnnFormerBlock(

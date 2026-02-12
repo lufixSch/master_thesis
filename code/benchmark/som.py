@@ -198,7 +198,7 @@ def display_som(
             train_centroids,
             train_label,
             dim=som.dim,
-            title="Expired Patient Trajectory" + title_from_column(name),
+            title="Expired Patient Trajectory " + title_from_column(name),
         )
         som_trajectory(
             downsample_trajectory(centroids[patients_expired], trajectory_step)

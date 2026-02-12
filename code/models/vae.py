@@ -9,7 +9,7 @@ from .distributions import IndependentNormal
 from .base import Model, Identity
 from .losses import temporal_smoothness_loss
 from .encoder_decoder import EncoderDecoder
-from .grn import GRN
+from .grn import VariableSelection, GRN
 
 
 class VAE(Model):
@@ -503,16 +503,19 @@ class ConditionalProbVae(MultimodalProbVAE):
         kl_weight: float,
         ts_weight: float,
         gated: bool = False,
+        gate_dropout: float = 0.0,
         device: str = "cpu",
     ) -> None:
         super().__init__(base, kl_weight, ts_weight, device)
 
         self.gated = gated
+        self.gate_dropout = gate_dropout
+
         self.input_grn = (
             GRN(
                 base.input_channels,
-                base.input_channels_static,
-                dropout=self.base.dropout,
+                base.input_channels_static, 
+                dropout=gate_dropout,
                 norm="layer",
             )
             if gated
@@ -522,8 +525,8 @@ class ConditionalProbVae(MultimodalProbVAE):
         self.latent_grn = (
             GRN(
                 base.latent_dim,
-                base.input_channels_static,
-                dropout=self.base.dropout,
+                base.input_channels_static, 
+                dropout=gate_dropout,
                 norm="layer",
             )
             if gated
@@ -538,6 +541,7 @@ class ConditionalProbVae(MultimodalProbVAE):
         """
 
         c = self.base.embedd_cond(s)
+
         x_gated = self.input_grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
 
         h = self.base.encode(x_gated, s, c)
@@ -545,6 +549,7 @@ class ConditionalProbVae(MultimodalProbVAE):
 
     def decode(self, z: Tensor, s: Tensor | None) -> IndependentNormal:
         c = self.base.embedd_cond(s) if s is not None else None
+
         z_gated = self.latent_grn(
             z, s.unsqueeze(1).repeat(1, z.shape[1], 1) if s is not None else None
         )
@@ -577,6 +582,7 @@ class ConditionalProbVae(MultimodalProbVAE):
         """
 
         c = self.base.embedd_cond(s)
+
         x_gated = self.input_grn(x, s.unsqueeze(1).repeat(1, x.shape[1], 1))
 
         h = self.base.encode(x_gated, s, c)
@@ -613,5 +619,6 @@ class ConditionalProbVae(MultimodalProbVAE):
     def hyperparameters(self) -> dict[str, Any]:
         hyp = super().hyperparameters
         hyp["gated"] = self.gated
+        hyp["gate_dropout"] = self.gate_dropout
 
         return hyp

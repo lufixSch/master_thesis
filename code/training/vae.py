@@ -69,6 +69,7 @@ class VaeTrainingConfig(TrainingConfig):
     norm: Literal["batch", "layer"] | None = None
     conditional: bool = False
     gated: bool = False
+    gate_dropout: float = 0.0
     use_static: bool = True
 
 
@@ -211,6 +212,7 @@ def train_vae(
                 kl_weight=conf.kl_weight,
                 ts_weight=conf.ts_weight,
                 gated=conf.gated,
+                gate_dropout=conf.gate_dropout,
                 device=device,
             ).to(device)
         else:
@@ -512,17 +514,17 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
 
     if args.type == FCNNEncoderDecoder.__name__:
         return {
-            "layer_dims": suggest_layer_dims(
-                "layer_dims", 1, 5, [50, 100, 200, 400, 600, 800, 1000], trial
-            )
+            "layer_dims": [1000]  # suggest_layer_dims(
+            #     "layer_dims", 1, 5, [50, 100, 200, 400, 600, 800, 1000], trial
+            # )
         }
     if args.type == RnnEncoderDecoder.__name__:
         return {
             "rnn_type": "lstm",  # trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
-            "hidden_dim": trial.suggest_categorical(
-                "hidden_dim", [100, 200, 400, 600, 800]
-            ),
-            "num_layers": trial.suggest_int("num_layers", 1, 8),
+            "hidden_dim": 800, # trial.suggest_categorical(
+                # "hidden_dim", [100, 200, 400, 600, 800]
+            # ),
+            "num_layers": 2 # trial.suggest_int("num_layers", 1, 8),
         }
     if args.type == RnnFormerEncoderDecoder.__name__:
         return {
@@ -539,14 +541,18 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
             "layer_dims": suggest_layer_dims(
                 "layer_dims", 1, 5, [50, 100, 200, 400, 600, 800, 1000], trial
             ),
-            "kernel_size": trial.suggest_categorical("kernel_size", [2, 4, 8, 16, 32, 64]),
+            "kernel_size": trial.suggest_categorical(
+                "kernel_size", [2, 4, 8, 16, 32, 64]
+            ),
         }
     if args.type == RetNetEncoderDecoder.__name__:
         return {
             "hidden_dim": trial.suggest_categorical(
                 "hidden_dim", [64, 128, 256, 512, 768, 1024]
             ),
-            "proj_dims": suggest_layer_dims("proj_dims_layers", 1, 4, [64, 128, 256, 512, 1024, 2048], trial),
+            "proj_dims": suggest_layer_dims(
+                "proj_dims_layers", 1, 4, [64, 128, 256, 512, 1024, 2048], trial
+            ),
             "heads": trial.suggest_categorical("heads", [1, 2, 4, 8]),
         }
 
@@ -593,7 +599,7 @@ def tune():
             batch_size=50,  # trial.suggest_int("batch_size", 20, 300),
             epochs=args.epochs,
             latent_dim=50,  # trial.suggest_categorical("latent_dim", [20, 30, 50, 100, 120]),
-            learning_rate=0.00005,  # trial.suggest_float("learning_rate", 1e-5, 3e-3),
+            learning_rate=0.0001,  # trial.suggest_float("learning_rate", 1e-5, 3e-3),
             decay_factor=1,  # trial.suggest_float("decay_factor", 0.9, 1.0),
             decay_steps=5,  # trial.suggest_int("decay_steps", 1, 20),
             skip_connections=True,  # trial.suggest_categorical(
@@ -607,21 +613,22 @@ def tune():
             ts_weight_max=0,  # trial.suggest_float("kl_weight_max", 0.01, 1.0),
             ts_anneal_time=200,  # trial.suggest_int("kl_anneal_time", 50, 800),
             ts_anneal_warmup=0,  # trial.suggest_int("kl_anneal_warmup", 0, 50),
-            dropout=trial.suggest_categorical("dropout", [0, 0.1, 0.2, 0.3, 0.4, 0.5]),
+            dropout=0.1,  # trial.suggest_categorical("dropout", [0, 0.1, 0.2, 0.3, 0.4, 0.5]),
             encoder_decoder_type=args.type,
-            conditional_layers=[20],  # suggest_layer_dims(
-            #     "conditional_layers", 1, 3, 5, 100, trial
-            # ),
+            conditional_layers=suggest_layer_dims(
+                "conditional_layers", 1, 4, [5, 10, 20, 40, 80, 100, 200, 400], trial
+            ),
             type_specific=get_type_specific_ranges(args, trial),
-            max_gradient=trial.suggest_categorical(
-                "max_gradient", [0.1, 0.5, 1.0, 20.0, 50.0, None]
-            ),
-            norm=cast(
-                Literal["batch", "layer"] | None,
-                trial.suggest_categorical("norm", ["layer", None]),
-            ),
+            max_gradient=20,  # trial.suggest_categorical(
+            #     "max_gradient", [0.1, 0.5, 1.0, 20.0, 50.0, None]
+            # ),
+            norm="layer",  # cast(
+            #     Literal["batch", "layer"] | None,
+            #     trial.suggest_categorical("norm", ["layer", None]),
+            # ),
             conditional=args.conditional,
             gated=args.gated,
+            gate_dropout=args.gate_dropout,
             use_static=not args.no_static,
         )
 

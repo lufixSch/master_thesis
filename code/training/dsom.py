@@ -97,6 +97,7 @@ class DSOMTrainingConfig(TrainingConfig):
     norm: Literal["batch", "layer"] | None = None
     conditional: bool = False
     gated: bool = False
+    gate_dropout: float = 0.0
     use_static: bool = True
     ft_balanced: int | None = None
 
@@ -697,6 +698,7 @@ def train_dsom_full(
                 kl_weight=conf.kl_weight,
                 ts_weight=conf.ts_weight,
                 gated=conf.gated,
+                gate_dropout=conf.gate_dropout,
                 device=device,
             ).to(device)
         else:
@@ -776,6 +778,7 @@ def train_dsom_full(
                 conf.norm,
                 conf.conditional,
                 conf.gated,
+                conf.gate_dropout,
                 conf.use_static,
             ),
             train_loader,
@@ -934,6 +937,7 @@ def main():
             norm=args.norm,
             conditional=args.conditional,
             gated=args.gated,
+            gate_dropout=args.gate_dropout,
             use_static=not args.no_static,
             ft_balanced=args.ft_balanced,
         )
@@ -1158,6 +1162,7 @@ def batch():
             norm=args.norm,
             conditional=args.conditional,
             gated=args.gated,
+            gate_dropout=args.gate_dropout,
             use_static=not args.no_static,
             ft_balanced=args.ft_balanced,
         )
