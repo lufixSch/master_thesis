@@ -100,6 +100,7 @@ def _resample_timeseries_tables_patient(
     try:
         # Select start and end point based on continous variables
         ts = df[continous_vars].dropna().index.get_level_values("time")
+
         end = cast(Timedelta, ts.max())
         start = cast(Timedelta, ts.min())
 
@@ -112,6 +113,15 @@ def _resample_timeseries_tables_patient(
         # Round index to next step of the sampling frequency to ensure consistent timesteps between patients
         df.index = df.index.ceil(freq=sampling_freq)
         df = cast(DataFrame, df.resample(sampling_freq).mean())
+
+        # Build NaN mask
+        nan_mask = pd.DataFrame(index=df.index.get_level_values("time"))
+        for var in vars:
+            nan_mask[var] = df[var].notna().astype(np.int8)
+
+        nan_mask = nan_mask.reset_index()
+        nan_mask["patientunitstayid"] = [patient] * len(nan_mask)
+        nan_mask = nan_mask.set_index(["patientunitstayid", "time"])
 
         # Calculate cummulating mean to fill NaN values
         df_mean = df.expanding().mean()
@@ -139,8 +149,9 @@ def _resample_timeseries_tables_patient(
         # Limit timeseries based on start and end
         ts = df.index.get_level_values("time")
         df: DataFrame = cast(DataFrame, df[(ts >= start) & (ts <= end)])
+        nan_mask: DataFrame = cast(DataFrame, nan_mask[(ts >= start) & (ts <= end)])
 
-        return df
+        return df, nan_mask
     except Exception as err:
         print(f"Resampling failed on Patient {patient}")
         print(err)
@@ -153,8 +164,14 @@ def resample_timeseries_tables(
     continous_vars: list[str],
     sampling_freq: str,
     n_cpu: int = 1,
-) -> DataFrame:
-    """Join multiple timeseries tables and resample to a periodic signal with the given resolution"""
+) -> tuple[DataFrame, DataFrame]:
+    """Join multiple timeseries tables and resample to a periodic signal with the given resolution
+
+    Returns:
+        tuple[DataFrame, DataFrame]: A tuple containing
+            - The joint timeseries table
+            - A mask (0/1) where 1 indicates, that the value was NOT imputated
+    """
 
     subsets = parmap.map(
         _resample_timeseries_tables_patient,
@@ -165,16 +182,17 @@ def resample_timeseries_tables(
         pm_processes=n_cpu,
     )
 
-    return pd.concat(subsets)
+    return pd.concat([s[0] for s in subsets]), pd.concat([s[1] for s in subsets])
 
 
 def timeseries_encode_patient(
     patient: int,
     timegrid: eICUTimeseriesTable,
+    nan_mask: eICUTimeseriesTable,
     encoding: dict[str, dict[str, dict[str, float]]],
     sampling_freq: str,
     duration_min: int,
-) -> DataFrame:
+) -> tuple[DataFrame, DataFrame]:
     """Return last n minutes of the timegrid from a single patient with normalized data and rejected outliers"""
 
     try:
@@ -182,6 +200,13 @@ def timeseries_encode_patient(
             "patientunitstayid"
         )
         df = df.resample(sampling_freq).mean()
+
+        df_nan = nan_mask.where(f"patientunitstayid={patient}").droplevel(
+            "patientunitstayid"
+        )
+
+        # Timestep is marked as "imputated" if all values are imputated
+        df_nan = df_nan.resample(sampling_freq).max()
 
         # Flatten dictionary with normalization and outlier information
         # Nested structure was chosen for better readability
@@ -195,6 +220,7 @@ def timeseries_encode_patient(
         start = end - Timedelta(minutes=duration_min)
 
         df: DataFrame = cast(DataFrame, df[ts > start])
+        df_nan = df_nan[ts > start]
 
         # Scale values
         min = np.array([encoding_flat[var]["min"] for var in df.columns])
@@ -202,7 +228,7 @@ def timeseries_encode_patient(
 
         df = (df - min) / (max - min)
 
-        return df
+        return df, df_nan
     except Exception as err:
         print(f"Encoding failed on Patient {patient}")
         print(err)
@@ -212,21 +238,34 @@ def timeseries_encode_patient(
 def timeseries_dataset(
     patients: list[int],
     timegrid: eICUTimeseriesTable,
+    nan_mask: eICUTimeseriesTable,
     encoding: dict[str, dict[str, dict[str, float]]],
     sampling_freq: str,
     duration_min: int,
     n_cpu: int = 1,
-) -> tuple[NDArray, NDArray]:
-    """Returns timeseries variables as numpy matrix ready to use for model training"""
+) -> tuple[NDArray, NDArray, NDArray]:
+    """Returns timeseries variables as numpy matrix ready to use for model training
 
-    subsets: list[DataFrame] = parmap.map(
+    Returns:
+        tuple[NDArray, NDArray, NDArray]: A tuple containing
+            - The timeseries data
+            - A mask of the same dimension as the timeseries data indicating which values are imputated
+            - A list of column names
+    """
+
+    subsets: list[tuple[DataFrame, DataFrame]] = parmap.map(
         timeseries_encode_patient,
         patients,
         timegrid,
+        nan_mask,
         encoding,
         sampling_freq,
         duration_min,
         pm_processes=n_cpu,
     )
 
-    return np.array([df.to_numpy() for df in subsets]), subsets[0].columns.to_numpy()
+    return (
+        np.array([df.to_numpy() for df, _ in subsets]),
+        np.array([df_nan.to_numpy() for _, df_nan in subsets]),
+        subsets[0][0].columns.to_numpy(),
+    )

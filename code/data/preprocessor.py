@@ -405,13 +405,14 @@ def main():
 
     # Create time grid from continous variables
     res_path = out_dir / "timeGrid.h5"
+    nan_path = out_dir / "timeGridNaN.h5"
     if not should_skip(
         "Create Timegrid",
         skip,
         skipped_steps,
-        [res_path],
+        [res_path, nan_path],
     ):
-        df = resample_timeseries_tables(
+        df, nan_mask = resample_timeseries_tables(
             patients,
             [
                 TableInfo(
@@ -451,11 +452,20 @@ def main():
         df = df.reset_index()
         save_hdf(df, res_path, dset_key, chunksize=chunksize)
         del df
+
+        # Save in chunks to reduce memory usage
+        nan_mask = nan_mask.reset_index()
+        save_hdf(nan_mask, nan_path, dset_key, chunksize=chunksize)
+        del nan_mask
     else:
         skipped_steps.append(PreprocessorSteps.TIME_GRID)
 
     timegrid_table = eICUTimeseriesTable(
         "timeGrid", "time", out_dir, dset_key, chunksize
+    )
+
+    timegrid_nan_table = eICUTimeseriesTable(
+        "timeGridNaN", "time", out_dir, dset_key, chunksize
     )
 
     # Compute encoding values for static variables
@@ -540,9 +550,10 @@ def main():
     col_grp = hf.create_group("columns")
     col_grp_test = hf_test.create_group("columns")
 
-    timeseries, timeseries_cols = timeseries_dataset(
+    timeseries, timeseries_nan, timeseries_cols = timeseries_dataset(
         patients,
         timegrid_table,
+        timegrid_nan_table,
         timeseries_encoding,
         args.sampling_frequency,
         args.duration,
@@ -551,8 +562,14 @@ def main():
     hf.create_dataset("timeseries", data=timeseries[data_patients])
     col_grp.create_dataset("timeseries", data=timeseries_cols)
 
+    hf.create_dataset("nan_mask", data=timeseries_nan[data_patients])
+    col_grp.create_dataset("nan_mask", data=timeseries_cols)
+
     hf_test.create_dataset("timeseries", data=timeseries[test_patients])
     col_grp_test.create_dataset("timeseries", data=timeseries_cols)
+
+    hf_test.create_dataset("nan_mask", data=timeseries_nan[test_patients])
+    col_grp_test.create_dataset("nan_mask", data=timeseries_cols)
 
     static, static_cols = static_dataset(
         patients,

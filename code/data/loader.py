@@ -25,6 +25,9 @@ class eICUDataset(Dataset):
         self._timeseries = torch.Tensor(np.array(dataset["timeseries"]))[
             : (n_patients or -1), -(n_samples or 0) :
         ]
+        self._timeseries_mask = torch.Tensor(np.array(dataset["nan_mask"]))[
+            : (n_patients or -1), -(n_samples or 0) :
+        ]
         self._static = torch.Tensor(np.array(dataset["static"]))[: (n_patients or -1)]
         self._labels = torch.Tensor(np.array(dataset["labels"]))[
             : (n_patients or -1), -(n_samples or 0) :
@@ -34,17 +37,30 @@ class eICUDataset(Dataset):
             self._timeseries = self._timeseries.clamp(min=0, max=1)
             self._labels = self._labels.clamp(min=0, max=1)
 
-        self.timeseries_columns = [b.decode("utf-8") for b in np.array(dataset["columns/timeseries"])]
-        self.static_columns = [b.decode("utf-8") for b in np.array(dataset["columns/static"])]
-        self.label_columns = [b.decode("utf-8") for b in np.array(dataset["columns/labels"])]
+        self.timeseries_columns = [
+            b.decode("utf-8") for b in np.array(dataset["columns/timeseries"])
+        ]
+        self.static_columns = [
+            b.decode("utf-8") for b in np.array(dataset["columns/static"])
+        ]
+        self.label_columns = [
+            b.decode("utf-8") for b in np.array(dataset["columns/labels"])
+        ]
 
         dataset.close()
 
     def __len__(self) -> int:
         return self._timeseries.shape[0]
 
-    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        return self._timeseries[idx], self._static[idx], self._labels[idx]
+    def __getitem__(
+        self, idx: int
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        return (
+            self._timeseries[idx],
+            self._static[idx],
+            self._labels[idx],
+            self._timeseries_mask[idx],
+        )
 
 
 class eICUImbalancedSampler(Sampler):
