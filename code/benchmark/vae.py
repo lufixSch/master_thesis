@@ -13,6 +13,7 @@ from ..const import PLOT_DIR, DATA_DIR
 from ..models import ProbVAE
 from ..plot import (
     reconstruction_error,
+    feature_reconstruction_error,
     reconstruction_sequence,
     latent_space_pca,
     latent_space_tsne,
@@ -36,7 +37,7 @@ def display_vae(
     """Display different VAE metrics"""
 
     ## Reconstruction Error
-    z_dist  = model.encode(input, input_static)
+    z_dist = model.encode(input, input_static)
     z = z_dist.mean
     x_hat = model.decode(z, input_static).mean
 
@@ -48,12 +49,24 @@ def display_vae(
     )
     savefig(save_dir / "reconstruction_error.pdf")
 
+    feature_mean_reconstruction_error, feature_median_reconstruction_error = (
+        feature_reconstruction_error(
+            input.flatten(0, 1).cpu().numpy(),
+            x_hat.flatten(0, 1).cpu().numpy(),
+        )
+    )
+    savefig(save_dir / "feature_reconstruction_error.pdf")
+
     savemetrics(
         save_dir / "reconstruction.json",
         {
             "error": {
                 "mean": mean_reconstruction_error,
                 "median": median_reconstruction_error,
+            },
+            "feature_error": {
+                "mean": feature_mean_reconstruction_error,
+                "median": feature_median_reconstruction_error,
             },
         },
     )
@@ -139,7 +152,7 @@ def display_vae(
     z_metrics = {
         "z_mean": z.mean().item(),
         "z_std": z.std().item(),
-        "kl_div": z_dist.kl_div().mean().item()
+        "kl_div": z_dist.kl_div().mean().item(),
     }
     savemetrics(save_dir / "latent_space.json", z_metrics)
 

@@ -12,6 +12,7 @@ def reconstruction_error(
     Args:
         original (np.ndarray): Original input data.
         reconstructed (np.ndarray): Reconstructed data from the model.
+        mean (np.ndarray): Mean value for each feature.
 
     Returns:
         tuple[float, float, float, float]: A tuple containing
@@ -47,6 +48,42 @@ def reconstruction_error(
     return (
         float(np.mean(reconstruction_error)),
         float(np.median(reconstruction_error)),
+    )
+
+
+def feature_reconstruction_error(
+    original: np.ndarray, reconstructed: np.ndarray
+) -> tuple[list[float], list[float]]:
+    """Plot reconstruction error between original and reconstructed data for each feature using box plots.
+
+    Args:
+        original (np.ndarray): Original input data.
+        reconstructed (np.ndarray): Reconstructed data from the model.
+
+    Returns:
+        tuple[list[float], list[float]]: A tuple containing
+            - the mean square reconstruction error for each feature
+            - the median square reconstruction error for each feature
+    """
+
+    # Calculate the error
+    error = np.square(original - reconstructed)
+
+    # Create box plot of reconstruction error
+    fig = plt.figure(figsize=(original.shape[-1] / 5, 5))
+    plt.boxplot(error, showfliers=False)
+    plt.title("Reconstruction Error")
+    plt.ylabel("Mean Error over all Features")
+    plt.grid(True)
+
+    ylim = plt.ylim()
+    plt.ylim(0, ylim[1])
+
+    plt.tight_layout()
+
+    return (
+        [float(e) for e in np.mean(error, axis=0).tolist()],
+        [float(e) for e in np.median(error, axis=0).tolist()],
     )
 
 
