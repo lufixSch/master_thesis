@@ -191,7 +191,7 @@ def train_vae(
     # Initialize Model if not provided
     if model is None:
         x_data_shape = train_loader.dataset[0][0].shape
-        s_data_shape = train_loader.dataset[0][1].shape
+        s_data_shape = train_loader.dataset[0][2].shape
 
         encoder_decoder = EncoderDecoder.build(
             conf.encoder_decoder_type,
@@ -262,12 +262,20 @@ def train_vae(
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
 
-        for i, (x, s, _) in enumerate(pbar):
+        for i, (x, s, _, _) in enumerate(pbar):
             x = x.to(device)
             s = s.to(device)
 
             losses = _run_vae_step(
-                model, x, s, epoch, i, len(train_loader), debug, stage_name, writer
+                model,
+                x,
+                s,
+                epoch,
+                i,
+                len(train_loader),
+                debug,
+                stage_name,
+                writer,
             )
             loss = losses[0]  # Total Loss
 
@@ -320,7 +328,7 @@ def train_vae(
         loss_sums = [0.0 for _ in loss_titles]
 
         with torch.no_grad():
-            for i, (x, s, _) in enumerate(val_loader):
+            for i, (x, s, _, _) in enumerate(val_loader):
                 x = x.to(device)
                 s = s.to(device)
 
@@ -521,10 +529,10 @@ def get_type_specific_ranges(args: Namespace, trial: Trial) -> dict[str, Any]:
     if args.type == RnnEncoderDecoder.__name__:
         return {
             "rnn_type": "lstm",  # trial.suggest_categorical("rnn_type", ["lstm", "rnn", "gru"]),
-            "hidden_dim": 800, # trial.suggest_categorical(
-                # "hidden_dim", [100, 200, 400, 600, 800]
+            "hidden_dim": 800,  # trial.suggest_categorical(
+            # "hidden_dim", [100, 200, 400, 600, 800]
             # ),
-            "num_layers": 2 # trial.suggest_int("num_layers", 1, 8),
+            "num_layers": 2,  # trial.suggest_int("num_layers", 1, 8),
         }
     if args.type == RnnFormerEncoderDecoder.__name__:
         return {

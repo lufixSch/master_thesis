@@ -201,7 +201,7 @@ def train_joint(
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
-        for i, (x, s, _) in enumerate(pbar):
+        for i, (x, s, _, _)) in enumerate(pbar):
             x = x.to(device)
             s = s.to(device)
 
@@ -271,7 +271,7 @@ def train_joint(
 
         loss_sums = [0.0 for _ in loss_titles]
         with torch.no_grad():
-            for i, (x, s, _) in enumerate(val_loader):
+            for i, (x, s, _, _)) in enumerate(val_loader):
                 x = x.to(device)
                 s = s.to(device)
 
@@ -473,7 +473,7 @@ def train_prediction(
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
-        for i, (x, s, y) in enumerate(pbar):
+        for i, (x, s, y, _)) in enumerate(pbar):
             x = x.to(device)
             s = s.to(device)
             y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}
@@ -551,7 +551,7 @@ def train_prediction(
         loss_sums = [0.0 for _ in loss_titles]
 
         with torch.no_grad():
-            for i, (x, s, y) in enumerate(val_loader):
+            for i, (x, s, y, _)) in enumerate(val_loader):
                 x = x.to(device)
                 s = s.to(device)
                 y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}
@@ -790,6 +790,8 @@ def train_dsom_full(
             debug,
             stage_name=("Pretrain", "Pretrain (Val)"),
         )
+
+        model.save(model_dir / "pretrain.pth")
     else:
         print("Skipping Phase 1")
 
@@ -825,6 +827,7 @@ def train_dsom_full(
             stage_name=("SOM Init", "SOM Init (Val)"),
         )
 
+        model.save(model_dir / "som_init.pth")
     else:
         print("Skipping Phase 2")
 
@@ -997,6 +1000,16 @@ def main():
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
 
+    # Load Checkpoint
+    checkpoint: Path | None = args.checkpoint
+    model = None
+    if checkpoint:
+        print("Loading Checkpoint...")
+        model, _ = DSOM.load(
+            checkpoint, theta=conf.theta, eta=conf.eta, device=args.device
+        )
+        model = model.to(args.device)
+
     ## Start training
     print(f"Starting Training on device: {args.device}")
     train_dsom_full(
@@ -1010,6 +1023,7 @@ def main():
         args.skip_som,
         args.skip_joint,
         args.skip_ft,
+        model=model,
         device=args.device,
         debug=args.debug,
         balanced_val_loader=balanced_val_loader,

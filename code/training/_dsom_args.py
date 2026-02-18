@@ -20,7 +20,7 @@ def default(parser: ArgumentParser):
 
     parser.add_argument("name", help="Name of the Model (for checkpoint saving)")
 
-    parser.add_argument("--model-dir", type=str, default=MODEL_DIR / "dsom")
+    parser.add_argument("--model-dir", type=Path, default=MODEL_DIR / "dsom")
     parser.add_argument(
         "--data",
         type=str,
@@ -286,6 +286,13 @@ def hyperparameters(parser: ArgumentParser):
         nargs="+",
         default=[],
         help="Dimensions of the hidden layers for embedding the static data as condition (Only used when `--conditional` is set)",
+    )
+
+    parser.add_argument(
+        "--gate-dropout",
+        type=float,
+        default=0.0,
+        help="Dropout in the GRN (Only used when `--gated` is set)",
     )
 
 

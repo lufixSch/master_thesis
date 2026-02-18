@@ -339,6 +339,7 @@ class ProbVAE(VAE):
         z: IndependentNormal,
         z_sample: Tensor,
         *_,
+        x_mask: Tensor | None = None,
         **__,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
@@ -348,6 +349,7 @@ class ProbVAE(VAE):
             x_hat (IndependentNormal): Distribution modeling the timeseries reconstruction space given the latent sample
             z (IndependentNormal): Distribution modeling the latent space given the input
             z_sample (torch.Tensor): Sampled latent variable
+            x_mask (torch.Tensor): Mask indicating which values where imputated (0) and which not (1)
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
@@ -358,7 +360,13 @@ class ProbVAE(VAE):
         """
 
         # Reconstruction loss
-        log_lh_loss = -torch.mean(x_hat.log_prob(x))
+        log_probs = x_hat.log_prob(x)
+
+        if x_mask is not None:
+            log_probs = log_probs * x_mask
+            log_lh_loss = -torch.sum(log_probs) / torch.sum(x_mask)
+        else:
+            log_lh_loss = -torch.mean(log_probs)
 
         # KL divergence loss
         kl_div = z.kl_div().mean()
@@ -456,6 +464,7 @@ class MultimodalProbVAE(ProbVAE):
         z_sample: Tensor,
         s: Tensor,
         s_hat: IndependentNormal | None = None,
+        x_mask: Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate the ELBO loss for the VAE.
 
@@ -466,6 +475,7 @@ class MultimodalProbVAE(ProbVAE):
             z_sample (torch.Tensor): Sampled latent variable
             s (torch.Tensor): Static input tensor in original dimensions.
             s_hat (IndependentNormal): Distribution modeling the static reconstruction space given the latent sample
+            x_mask (torch.Tensor): Mask indicating which values where imputated (0) and which not (1)
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]: A tuple containing:
@@ -476,7 +486,13 @@ class MultimodalProbVAE(ProbVAE):
         """
 
         # Reconstruction loss
-        x_log_lh_loss = -torch.mean(x_hat.log_prob(x))
+        x_log_probs = x_hat.log_prob(x)
+        if x_mask is not None:
+            x_log_probs = x_log_probs * x_mask
+            x_log_lh_loss = -torch.sum(x_log_probs) / torch.sum(x_mask)
+        else:
+            x_log_lh_loss = -torch.mean(x_log_probs)
+
         s_log_lh_loss = -torch.mean(s_hat.log_prob(s)) if s_hat is not None else 0
         log_lh_loss = x_log_lh_loss + s_log_lh_loss
 
@@ -514,7 +530,7 @@ class ConditionalProbVae(MultimodalProbVAE):
         self.input_grn = (
             GRN(
                 base.input_channels,
-                base.input_channels_static, 
+                base.input_channels_static,
                 dropout=gate_dropout,
                 norm="layer",
             )
@@ -525,7 +541,7 @@ class ConditionalProbVae(MultimodalProbVAE):
         self.latent_grn = (
             GRN(
                 base.latent_dim,
-                base.input_channels_static, 
+                base.input_channels_static,
                 dropout=gate_dropout,
                 norm="layer",
             )
@@ -550,11 +566,11 @@ class ConditionalProbVae(MultimodalProbVAE):
     def decode(self, z: Tensor, s: Tensor | None) -> IndependentNormal:
         c = self.base.embedd_cond(s) if s is not None else None
 
-        z_gated = self.latent_grn(
-            z, s.unsqueeze(1).repeat(1, z.shape[1], 1) if s is not None else None
-        )
+        # z_gated = self.latent_grn(
+        #     z, s.unsqueeze(1).repeat(1, z.shape[1], 1) if s is not None else None
+        # )
 
-        hx, hs = self.base.decode(z_gated, c)
+        hx, hs = self.base.decode(z, c)
 
         return self._model_decoder_distribution(
             hx,
@@ -590,11 +606,11 @@ class ConditionalProbVae(MultimodalProbVAE):
 
         z_sample = z.sample()
 
-        z_gated = self.latent_grn(
-            z_sample,
-            s.unsqueeze(1).repeat(1, z_sample.shape[1], 1) if s is not None else None,
-        )
-        hx, hs = self.base.decode(z_gated, c)
+        # z_gated = self.latent_grn(
+        #     z_sample,
+        #     s.unsqueeze(1).repeat(1, z_sample.shape[1], 1) if s is not None else None,
+        # )
+        hx, hs = self.base.decode(z_sample, c)
 
         x_hat = self._model_decoder_distribution(
             hx,
