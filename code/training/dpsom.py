@@ -205,7 +205,7 @@ def train_dpsom(
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
-        for i, (x, s, _, _)) in enumerate(pbar):
+        for i, (x, s, _, _) in enumerate(pbar):
             x = x.to(device)
             s = s.to(device)
 
@@ -273,7 +273,7 @@ def train_dpsom(
 
         loss_sums = [0.0 for _ in loss_titles]
         with torch.no_grad():
-            for i, (x, s, _, _)) in enumerate(val_loader):
+            for i, (x, s, _, _) in enumerate(val_loader):
                 x = x.to(device)
                 s = s.to(device)
 

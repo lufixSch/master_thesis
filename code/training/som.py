@@ -102,7 +102,7 @@ def train_som(
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
 
-        for x, s, _ in pbar:
+        for x, s, _, _ in pbar:
             x = x.to(device)
             s = s.to(device)
 
@@ -158,7 +158,7 @@ def train_som(
         metric_sums = {"NMI": 0.0, "Purity": 0.0}
 
         with torch.no_grad():
-            for x, s, y in val_loader:
+            for x, s, y, _ in val_loader:
                 x = x.to(device)
                 s = s.to(device)
 

@@ -70,10 +70,10 @@ def feature_reconstruction_error(
     error = np.square(original - reconstructed)
 
     # Create box plot of reconstruction error
-    fig = plt.figure(figsize=(original.shape[-1] / 5, 5))
+    plt.figure(figsize=(original.shape[-1] / 5, 5))
     plt.boxplot(error, showfliers=False)
     plt.title("Reconstruction Error")
-    plt.ylabel("Mean Error over all Features")
+    plt.ylabel("Square Error")
     plt.grid(True)
 
     ylim = plt.ylim()

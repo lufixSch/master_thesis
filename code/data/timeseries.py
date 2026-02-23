@@ -117,11 +117,7 @@ def _resample_timeseries_tables_patient(
         # Build NaN mask
         nan_mask = pd.DataFrame(index=df.index.get_level_values("time"))
         for var in vars:
-            nan_mask[var] = df[var].notna().astype(np.int8)
-
-        nan_mask = nan_mask.reset_index()
-        nan_mask["patientunitstayid"] = [patient] * len(nan_mask)
-        nan_mask = nan_mask.set_index(["patientunitstayid", "time"])
+            nan_mask[var] = np.uint8(1)
 
         # Calculate cummulating mean to fill NaN values
         df_mean = df.expanding().mean()
@@ -136,8 +132,10 @@ def _resample_timeseries_tables_patient(
             # Replace NaNs before the first valid measurement with normal values
             if first_valid_idx is None:
                 df[var] = normal_values[var]
+                nan_mask[var] = np.uint8(0)
             else:
                 df.loc[df.index < first_valid_idx, var] = normal_values[var]
+                nan_mask.loc[df.index < first_valid_idx, var] = np.uint8(0)
 
             # Replace remaining NaNs with expanding mean
             df.loc[df[var].isna(), var] = df_mean.loc[df[var].isna(), var]
@@ -145,6 +143,10 @@ def _resample_timeseries_tables_patient(
         df = df.reset_index()
         df["patientunitstayid"] = [patient] * len(df)
         df = df.set_index(["patientunitstayid", "time"])
+
+        nan_mask = nan_mask.reset_index()
+        nan_mask["patientunitstayid"] = [patient] * len(nan_mask)
+        nan_mask = nan_mask.set_index(["patientunitstayid", "time"])
 
         # Limit timeseries based on start and end
         ts = df.index.get_level_values("time")
@@ -173,16 +175,16 @@ def resample_timeseries_tables(
             - A mask (0/1) where 1 indicates, that the value was NOT imputated
     """
 
-    subsets = parmap.map(
+    subsets, nan_subsets = zip(*parmap.map(
         _resample_timeseries_tables_patient,
         patients,
         tables,
         continous_vars,
         sampling_freq,
         pm_processes=n_cpu,
-    )
+    ))
 
-    return pd.concat([s[0] for s in subsets]), pd.concat([s[1] for s in subsets])
+    return pd.concat(subsets), pd.concat(nan_subsets)
 
 
 def timeseries_encode_patient(

@@ -201,7 +201,7 @@ def train_joint(
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
-        for i, (x, s, _, _)) in enumerate(pbar):
+        for i, (x, s, _, _) in enumerate(pbar):
             x = x.to(device)
             s = s.to(device)
 
@@ -271,7 +271,7 @@ def train_joint(
 
         loss_sums = [0.0 for _ in loss_titles]
         with torch.no_grad():
-            for i, (x, s, _, _)) in enumerate(val_loader):
+            for i, (x, s, _, _) in enumerate(val_loader):
                 x = x.to(device)
                 s = s.to(device)
 
@@ -473,7 +473,7 @@ def train_prediction(
 
         # Train Model
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs} [Train]")
-        for i, (x, s, y, _)) in enumerate(pbar):
+        for i, (x, s, y, _) in enumerate(pbar):
             x = x.to(device)
             s = s.to(device)
             y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}
@@ -551,7 +551,7 @@ def train_prediction(
         loss_sums = [0.0 for _ in loss_titles]
 
         with torch.no_grad():
-            for i, (x, s, y, _)) in enumerate(val_loader):
+            for i, (x, s, y, _) in enumerate(val_loader):
                 x = x.to(device)
                 s = s.to(device)
                 y = {k: y[:, :, slice].to(device) for k, slice in label_slices.items()}

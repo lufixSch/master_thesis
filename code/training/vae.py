@@ -142,6 +142,7 @@ def get_type_specific_args(args: Namespace) -> dict[str, Any]:
 def _run_vae_step(
     model: ProbVAE,
     x: torch.Tensor,
+    x_mask: torch.Tensor | None,
     s: torch.Tensor,
     epoch: int,
     i_batch: int,
@@ -170,7 +171,7 @@ def _run_vae_step(
         print_invalid_values(s=s)
         print_invalid_values(z=z, z_mean=z_dist.mean, z_log_var=z_dist.log_var)
 
-    return model.loss(x, x_hat, z_dist, z, s)
+    return model.loss(x, x_hat, z_dist, z, s, x_mask=x_mask)
 
 
 def train_vae(
@@ -191,7 +192,7 @@ def train_vae(
     # Initialize Model if not provided
     if model is None:
         x_data_shape = train_loader.dataset[0][0].shape
-        s_data_shape = train_loader.dataset[0][2].shape
+        s_data_shape = train_loader.dataset[0][1].shape
 
         encoder_decoder = EncoderDecoder.build(
             conf.encoder_decoder_type,
@@ -262,13 +263,15 @@ def train_vae(
 
         pbar = tqdm(train_loader, desc=f"Training Epoch {epoch}/{conf.epochs}")
 
-        for i, (x, s, _, _) in enumerate(pbar):
+        for i, (x, s, _, x_mask) in enumerate(pbar):
             x = x.to(device)
+            x_mask = x_mask.to(device)
             s = s.to(device)
 
             losses = _run_vae_step(
                 model,
                 x,
+                None,
                 s,
                 epoch,
                 i,
@@ -328,13 +331,15 @@ def train_vae(
         loss_sums = [0.0 for _ in loss_titles]
 
         with torch.no_grad():
-            for i, (x, s, _, _) in enumerate(val_loader):
+            for i, (x, s, _, x_mask) in enumerate(val_loader):
                 x = x.to(device)
+                x_mask = x_mask.to(device)
                 s = s.to(device)
 
                 losses = _run_vae_step(
                     model,
                     x,
+                    None,
                     s,
                     epoch,
                     i,
