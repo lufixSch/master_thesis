@@ -9,7 +9,6 @@ from optuna import Trial
 import optuna
 from tqdm import tqdm
 from dataclasses import dataclass
-from functools import partial
 from multiprocessing import Pool
 import sys
 from random import randint

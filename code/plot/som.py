@@ -29,8 +29,8 @@ def labeled_som(
     cnt = np.zeros(dim)
 
     for i, (x, y) in enumerate(centroids):
-        grid[x, y] += labels[i]
-        cnt[x, y] += 1
+        grid[y, x] += labels[i]
+        cnt[y, x] += 1
 
     if mean:
         grid = np.divide(grid, cnt)
@@ -57,7 +57,7 @@ def som_usage(centroids: ndarray, dim: tuple[int, int], title: str = "SOM Usage"
     cnt = np.zeros(dim)
 
     for x, y in centroids:
-        cnt[x, y] += 1
+        cnt[y, x] += 1
 
     cnt = np.log(cnt)
 

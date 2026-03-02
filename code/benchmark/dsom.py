@@ -68,6 +68,11 @@ def main():
         type=int,
         help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
+    parser.add_argument(
+        "--trajectory-step",
+        type=int,
+        help="Step size for patient trajectory downsampling",
+    )
 
     args = parser.parse_args()
 
@@ -153,6 +158,7 @@ def main():
                 labels,
                 {col: slice[0] for col, (_, __, slice) in label_config.items()},
                 rng_1,
+                args.trajectory_step
             )
             display_vae(
                 save_dir,

@@ -321,5 +321,5 @@ class RetNetEncoderDecoder(EncoderDecoder):
             "dropout": self.dropout,
             "skip_con": self.skip_con,
             "norm": self.norm,
-            "conditional_dims": self.cond_proj_out_dim,
+            "conditional_dims": self.conditional_dims,
         }
