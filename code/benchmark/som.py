@@ -31,6 +31,7 @@ from .clustering import (
     som_ami,
     som_purity,
 )
+from .trajectory import trajectory_jerk_score, trajectory_smoothness
 
 BATCH_SIZE = 100
 """Batch size for centroid calculation to reduce memory footprint"""
@@ -155,6 +156,16 @@ def display_som(
     som_usage(train_centroids, dim=som.dim)
     savefig(save_dir / "som_usage.pdf")
     plt.clf()
+
+    # Trajectory
+    tr_smoothness = trajectory_smoothness(centroids)
+    tr_jerk = trajectory_jerk_score(centroids)
+    print(
+        f"Trajectory | Smoothness: {tr_smoothness:.4}, Jerk: {tr_jerk:.4}"
+    )
+    savemetrics(
+        save_dir / "trajectory.json", {"smoothness": tr_smoothness, "jerk": tr_jerk}
+    )
 
     # SOM Clustering
     mortality_rate = labels[:, -1, 0].cpu().numpy()

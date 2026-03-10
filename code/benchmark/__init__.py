@@ -7,6 +7,7 @@ from .clustering import (
     morans_i,
     cluster_purity,
 )
+from .trajectory import trajectory_jerk_score, trajectory_smoothness
 
 __all__ = [
     "som_purity",
@@ -16,4 +17,6 @@ __all__ = [
     "som_morans_i_weights",
     "morans_i",
     "cluster_purity",
+    "trajectory_jerk_score",
+    "trajectory_smoothness",
 ]

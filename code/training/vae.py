@@ -612,7 +612,7 @@ def tune():
             batch_size=50,  # trial.suggest_int("batch_size", 20, 300),
             epochs=args.epochs,
             latent_dim=50,  # trial.suggest_categorical("latent_dim", [20, 30, 50, 100, 120]),
-            learning_rate=0.0001,  # trial.suggest_float("learning_rate", 1e-5, 3e-3),
+            learning_rate=0.001,  # trial.suggest_float("learning_rate", 1e-5, 3e-3),
             decay_factor=1,  # trial.suggest_float("decay_factor", 0.9, 1.0),
             decay_steps=5,  # trial.suggest_int("decay_steps", 1, 20),
             skip_connections=True,  # trial.suggest_categorical(
@@ -628,20 +628,20 @@ def tune():
             ts_anneal_warmup=0,  # trial.suggest_int("kl_anneal_warmup", 0, 50),
             dropout=0.1,  # trial.suggest_categorical("dropout", [0, 0.1, 0.2, 0.3, 0.4, 0.5]),
             encoder_decoder_type=args.type,
-            conditional_layers=suggest_layer_dims(
-                "conditional_layers", 1, 4, [5, 10, 20, 40, 80, 100, 200, 400], trial
-            ),
+            conditional_layers=[], #suggest_layer_dims(
+                # "conditional_layers", 1, 4, [5, 10, 20, 40, 80, 100, 200, 400], trial
+            # ),
             type_specific=get_type_specific_ranges(args, trial),
-            max_gradient=20,  # trial.suggest_categorical(
-            #     "max_gradient", [0.1, 0.5, 1.0, 20.0, 50.0, None]
-            # ),
-            norm="layer",  # cast(
-            #     Literal["batch", "layer"] | None,
-            #     trial.suggest_categorical("norm", ["layer", None]),
-            # ),
+            max_gradient=trial.suggest_categorical(
+                "max_gradient", [0.1, 0.5, 1.0, 20.0, 50.0, None]
+            ),
+            norm=cast(
+                Literal["batch", "layer"] | None,
+                trial.suggest_categorical("norm", ["layer", None]),
+            ),
             conditional=args.conditional,
             gated=args.gated,
-            gate_dropout=args.gate_dropout,
+            gate_dropout=0.0,
             use_static=not args.no_static,
         )
 
