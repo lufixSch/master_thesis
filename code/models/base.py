@@ -160,9 +160,11 @@ class BatchNorm(nn.Module):
         self.norm = nn.BatchNorm1d(num_features)
 
     def forward(self, x: Tensor) -> Tensor:
-        x = x.transpose(1, 2)
+        shape = x.shape
+
+        x = x.view(-1, shape[-1])
         x = self.norm(x)
-        return x.transpose(1, 2)
+        return x.view(*shape)
 
 class Identity(nn.Module):
     """Identity, that takes more than one positional argument but only returns the first"""
