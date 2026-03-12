@@ -157,7 +157,7 @@ class BatchNorm(nn.Module):
         super().__init__()
 
         self.num_features = num_features
-        self.norm = nn.BatchNorm1d(num_features)
+        self.norm = nn.BatchNorm1d(num_features, momentum=0.99, eps=0.001)
 
     def forward(self, x: Tensor) -> Tensor:
         shape = x.shape
