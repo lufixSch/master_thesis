@@ -73,6 +73,11 @@ def main():
         type=int,
         help="Step size for patient trajectory downsampling",
     )
+    parser.add_argument(
+        "--random-static",
+        action="store_true",
+        help="Whether to use random values as static data",
+    )
 
     args = parser.parse_args()
 
@@ -132,11 +137,17 @@ def main():
         for k, slice in label_slices.items()
     }
 
+    # Overwrite Static data with random values
+    if args.random_static:
+        train_input_static = torch.randn_like(train_input_static).to(args.device)
+        input_static = torch.randn_like(input_static).to(args.device)
+
     for i, (chkp, save_dir) in enumerate(zip(model_chkp, save_dirs)):
         save_dir.mkdir(parents=True, exist_ok=True)
 
         print(f"Loading Checkpoint {i + 1}...")
         model = DSOM.load(chkp, args.device)[0].eval().to(args.device)
+
 
         rng_1 = RandomState(
             args.seed or conf.random_seed % (2**32)
@@ -156,9 +167,9 @@ def main():
                 input,
                 input_static,
                 labels,
-                {col: slice[0] for col, (_, __, slice) in label_config.items()},
+                {col: slice[0] for col, (_, _, slice) in label_config.items()},
                 rng_1,
-                args.trajectory_step
+                args.trajectory_step,
             )
             display_vae(
                 save_dir,
@@ -208,6 +219,7 @@ def _run_single_batch_job(
     data_dir: Path,
     train_data_dir: Path,
     seed: int | None,
+    random_static: bool,
     device: str,
 ):
     """Execute a banchmarks on a single DSOM model as part of a batch"""
@@ -263,6 +275,11 @@ def _run_single_batch_job(
         k: labels[:, :, slice].flatten(0, 1).cpu().numpy()
         for k, slice in label_slices.items()
     }
+
+    # Overwrite Static data with random values
+    if random_static:
+        train_input_static = torch.randn_like(train_input_static).to(device)
+        input_static = torch.randn_like(input_static).to(device)
 
     for i, (chkp, save_dir) in enumerate(zip(model_chkp, save_dirs)):
         save_dir.mkdir(parents=True, exist_ok=True)
@@ -375,6 +392,11 @@ def batch():
         type=int,
         help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
+    parser.add_argument(
+        "--random-static",
+        action="store_true",
+        help="Whether to use random values as static data",
+    )
 
     parser.add_argument("--jobs", type=int, default=1, help="Number of parallel jobs")
 
@@ -398,6 +420,7 @@ def batch():
                     args.data,
                     args.train_data,
                     args.seed,
+                    args.random_static,
                     args.device,
                 )
                 for name in models
