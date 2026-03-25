@@ -144,6 +144,7 @@ def main():
             input,
             input_static,
             labels,
+            {col: idx for idx, col in enumerate(test_data.label_columns)},
             rng_1,
         )
         display_vae(

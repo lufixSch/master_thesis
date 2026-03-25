@@ -21,7 +21,7 @@ def timeseries_multiple(
     n_features = sequences[0].shape[1]
 
     # Create subplots - one row per sequence, one column per feature
-    fig, axes = plt.subplots(n_features, sharex=True, figsize=(12, 4 * n_features))
+    fig, axes = plt.subplots(n_features, sharex=True, figsize=(8, 3 * n_features))
 
     if n_features == 1:
         axes = [axes]  # Handle single feature case
@@ -97,7 +97,7 @@ def timeseries_frequency(
     n_columns = len(columns)
     n_rows = (n_columns + 2) // 3
 
-    _, axes = plt.subplots(n_rows, 3, figsize=(18, 6 * n_rows))
+    _, axes = plt.subplots(n_rows, 3, figsize=(8, 3 * n_rows))
     axes: np.ndarray = axes.flatten()
 
     # Plot distribution of measurement frequency for each column
@@ -161,7 +161,7 @@ def timeseries_max_missing(
     n_columns = len(columns)
     n_rows = (n_columns + 2) // 3
 
-    _, axes = plt.subplots(n_rows, 3, figsize=(18, 6 * n_rows))
+    _, axes = plt.subplots(n_rows, 3, figsize=(8, 3 * n_rows))
     axes: np.ndarray = axes.flatten()
 
     # Plot distribution of longest missing time for each column

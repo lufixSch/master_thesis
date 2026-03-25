@@ -11,7 +11,7 @@ def labeled_som(
     centroids: ndarray,
     labels: ndarray,
     dim: tuple[int, int],
-    title: str = "SOM Grid",
+    title: str | None = "SOM Grid",
     mean: bool = True,
 ):
     """plot the SOM grid with a color indicating the average label value for the centroid
@@ -35,18 +35,25 @@ def labeled_som(
     if mean:
         grid = np.divide(grid, cnt)
 
+    plt.figure(figsize=(4, 3))
     plt.imshow(
         grid,
         cmap="viridis",
         origin="lower",  # vmin=np.min(labels), vmax=np.max(labels)
     )
     plt.colorbar()
-    plt.title(title)
     plt.xlabel("X")
     plt.ylabel("Y")
 
+    if title:
+        plt.title(title)
 
-def som_usage(centroids: ndarray, dim: tuple[int, int], title: str = "SOM Usage"):
+    plt.tight_layout()
+
+
+def som_usage(
+    centroids: ndarray, dim: tuple[int, int], title: str | None = "SOM Usage"
+):
     """plot the SOM grid usage
 
     Args:
@@ -61,11 +68,16 @@ def som_usage(centroids: ndarray, dim: tuple[int, int], title: str = "SOM Usage"
 
     cnt = np.log(cnt)
 
+    plt.figure(figsize=(4, 3))
     plt.imshow(cnt, cmap="viridis", origin="lower")
     plt.colorbar()
-    plt.title(title)
     plt.xlabel("X")
     plt.ylabel("Y")
+
+    if title:
+        plt.title(title)
+
+    plt.tight_layout()
 
 
 def som_trajectory(trajectories: ndarray):
@@ -89,7 +101,7 @@ def som_trajectory(trajectories: ndarray):
         plt.scatter(x[-1], y[-1], color=get_color(i), s=50, marker="x")
 
 
-def som_grid(labels: ndarray, dim: tuple[int, int], title: str = "SOM Grid"):
+def som_grid(labels: ndarray, dim: tuple[int, int], title: str | None = "SOM Grid"):
     """Plot one or multiple SOM grids with the given labels
 
     Args:
@@ -100,8 +112,11 @@ def som_grid(labels: ndarray, dim: tuple[int, int], title: str = "SOM Grid"):
     n_grids = labels.shape[0] if len(labels.shape) > 1 else 1
 
     # Create a figure with subplots for each possible BMU with higher resolution
-    fig, axes = plt.subplots(n_grids, figsize=(8, 8 * n_grids))
-    fig.suptitle(title, fontsize=18)
+    fig, axes = plt.subplots(n_grids, figsize=(4, 3 * n_grids))
+
+    if title:
+        fig.suptitle(title, fontsize=18)
+        plt.subplots_adjust(top=0.95)
 
     if n_grids == 1:
         axes = [axes]  # Handle single grid case
@@ -118,10 +133,9 @@ def som_grid(labels: ndarray, dim: tuple[int, int], title: str = "SOM Grid"):
         plt.colorbar(im, ax=axis, shrink=0.8, aspect=20)
 
     plt.tight_layout()
-    plt.subplots_adjust(top=0.95)
 
 
-def som_kernel(kernel: ndarray, dim: tuple[int, int], title: str = "SOM Kernel"):
+def som_kernel(kernel: ndarray, dim: tuple[int, int], title: str | None = "SOM Kernel"):
     """Plot kernel for each possible BMU
 
     Args:
@@ -131,8 +145,11 @@ def som_kernel(kernel: ndarray, dim: tuple[int, int], title: str = "SOM Kernel")
     h, w = dim
 
     # Create a figure with subplots for each possible BMU with higher resolution
-    fig, axes = plt.subplots(h, w, figsize=(2 * h, 2 * w))
-    fig.suptitle(title, fontsize=18)
+    fig, axes = plt.subplots(h, w, figsize=(h, w))
+
+    if title:
+        fig.suptitle(title, fontsize=18)
+        plt.subplots_adjust(top=0.95)
 
     # Flatten the axes array for easier indexing
     axes = axes.flatten()
@@ -152,6 +169,4 @@ def som_kernel(kernel: ndarray, dim: tuple[int, int], title: str = "SOM Kernel")
         # Add a colorbar for each subplot
         plt.colorbar(im, ax=axes[i], shrink=0.8, aspect=20)
 
-    # Adjust the layout
     plt.tight_layout()
-    plt.subplots_adjust(top=0.95)

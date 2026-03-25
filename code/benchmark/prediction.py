@@ -67,11 +67,11 @@ def display_classifier_performance(
     predictions = {k: p.flatten(0, 1).cpu().numpy() for k, p in predictions.items()}
     targets = {k: t for k, t in targets.items() if k in classifiers.keys()}
 
-    roc_score = roc_curve(targets, prediction_probs)
+    roc_score = roc_curve(targets, prediction_probs, title=None)
     savefig(save_dir / "roc_curve.pdf")
     plt.clf()
 
-    prc_score = prc_curve(targets, prediction_probs)
+    prc_score = prc_curve(targets, prediction_probs, title=None)
     savefig(save_dir / "prc_curve.pdf")
     plt.clf()
 
@@ -106,7 +106,7 @@ def display_regressor_performance(
     predictions = {k: p.cpu().numpy() for k, p in predictions.items()}
     targets = {k: t for k, t in targets.items() if k in regressors.keys()}
 
-    prediction_mse = prediction_error(targets, predictions_flat)
+    prediction_mse = prediction_error(targets, predictions_flat, title=None)
     savefig(save_dir / "prediction_error.pdf")
     plt.clf()
 

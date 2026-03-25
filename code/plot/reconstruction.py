@@ -70,7 +70,7 @@ def feature_reconstruction_error(
     error = np.square(original - reconstructed)
 
     # Create box plot of reconstruction error
-    plt.figure(figsize=(original.shape[-1] / 5, 5))
+    plt.figure(figsize=(original.shape[-1] * 0.2, 5))
     plt.boxplot(error, showfliers=False)
     plt.title("Reconstruction Error")
     plt.ylabel("Square Error")
@@ -99,7 +99,7 @@ def reconstruction_sequence(
     n_features = original.shape[1]
 
     # Create subplots - 1 row per feature
-    fig, axes = plt.subplots(n_features, 1, figsize=(12, 4 * n_features))
+    fig, axes = plt.subplots(n_features, 1, figsize=(10, 3 * n_features))
 
     if n_features == 1:
         axes = [axes]  # Handle single feature case
@@ -191,5 +191,9 @@ def reconstruction_sequences_grid(
                 axis.set_xlabel("Time Step")
             if j == 0:
                 axis.set_ylabel(names[i])
+
+            # Only show legend once
+            if i == 0 and j == 0:
+                axis.legend()
 
     plt.tight_layout()

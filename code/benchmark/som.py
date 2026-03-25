@@ -108,7 +108,7 @@ def display_som_clustering(
         centroids,
         labels,
         dim=som_dim,
-        title=title,
+        title=None,
     )
     savefig(save_dir / f"{name}.pdf")
 
@@ -194,7 +194,7 @@ def display_som(
             flat_centroids,
             label,
             dim=som.dim,
-            title="Patient Trajectory for " + title_from_column(name),
+            title=None # "Patient Trajectory for " + title_from_column(name),
         )
         som_trajectory(downsample_trajectory(centroids[patients], trajectory_step))
         savefig(save_dir / f"{name}_trajectory.pdf")
@@ -203,7 +203,7 @@ def display_som(
             flat_centroids,
             label,
             dim=som.dim,
-            title="Expired Patient Trajectory " + title_from_column(name),
+            title=None # "Expired Patient Trajectory " + title_from_column(name),
         )
         som_trajectory(
             downsample_trajectory(centroids[patients_expired], trajectory_step)
