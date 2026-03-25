@@ -27,13 +27,14 @@ from .util import savemetrics, pick_patient_groups
 def display_vae(
     save_dir: Path,
     model: ProbVAE,
-    train_input,
-    train_input_static,
-    train_labels,
+    train_input: torch.Tensor,
+    train_input_static: torch.Tensor,
+    train_labels: torch.Tensor,
     input: torch.Tensor,
     input_static: torch.Tensor,
     labels: torch.Tensor,
     rng: RandomState = RandomState(),
+    input_columns: list[str] | None = None,
 ):
     """Display different VAE metrics"""
 
@@ -116,8 +117,12 @@ def display_vae(
 
         show_features = 5
         reconstruction_sequences_grid(
-            input.cpu().numpy()[patient_group,:,:show_features],
-            x_hat.cpu().numpy()[patient_group,:,:show_features],
+            input.cpu().numpy()[patient_group, :, :show_features],
+            x_hat.cpu().numpy()[patient_group, :, :show_features],
+            names=[f"Patient {idx}" for idx in patient_group],
+            feature_names=input_columns[:show_features]
+            if input_columns is not None
+            else None,
         )
         savefig(save_dir / f"reconstruction_grid{pat_postfix}.pdf")
 
@@ -259,6 +264,7 @@ def main():
             input_static,
             labels,
             rng,
+            input_columns=test_data.timeseries_columns
         )
 
 

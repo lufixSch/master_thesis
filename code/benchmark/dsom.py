@@ -148,7 +148,6 @@ def main():
         print(f"Loading Checkpoint {i + 1}...")
         model = DSOM.load(chkp, args.device)[0].eval().to(args.device)
 
-
         rng_1 = RandomState(
             args.seed or conf.random_seed % (2**32)
         )  # limit seed to np maximum
@@ -181,6 +180,7 @@ def main():
                 input_static,
                 labels,
                 rng_2,
+                input_columns=test_data.timeseries_columns,
             )
 
             if model.predictor is not None:
@@ -318,6 +318,7 @@ def _run_single_batch_job(
                 input_static,
                 labels,
                 rng_2,
+                input_columns=test_data.timeseries_columns,
             )
 
             if model.predictor is not None:
