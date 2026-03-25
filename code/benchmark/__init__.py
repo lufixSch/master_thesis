@@ -8,6 +8,10 @@ from .clustering import (
     cluster_purity,
 )
 from .trajectory import trajectory_jerk_score, trajectory_smoothness
+from .experiment import (
+    get_experiment,
+    get_metric_values
+)
 
 __all__ = [
     "som_purity",
@@ -19,4 +23,6 @@ __all__ = [
     "cluster_purity",
     "trajectory_jerk_score",
     "trajectory_smoothness",
+    "get_experiment",
+    "get_metric_values"
 ]

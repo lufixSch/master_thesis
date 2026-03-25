@@ -49,6 +49,7 @@ benchmark_prediction = "rlhpd.benchmark.prediction:main"
 benchmark_ratschlab_dpsom = "rlhpd.benchmark.ratschlab_dpsom:main"
 
 benchmark_dsom_batch = "rlhpd.benchmark.dsom:batch"
+compare_dsom = "rlhpd.benchmark.compare_dsom:main"
 
 [project.optional-dependencies]
 cuda = ["torch==2.7.1+cu128"]

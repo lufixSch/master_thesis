@@ -10,6 +10,7 @@ from .timeseries import (
 )
 from .classification import roc_curve, prc_curve
 from .prediction import prediction_error
+from .metric import metric_comparison
 
 __all__ = [
     "histograms_with_percentile",
@@ -32,4 +33,5 @@ __all__ = [
     "roc_curve",
     "prc_curve",
     "prediction_error",
+    "metric_comparison"
 ]
