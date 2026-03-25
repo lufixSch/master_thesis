@@ -15,6 +15,7 @@ from ..plot import (
     reconstruction_error,
     feature_reconstruction_error,
     reconstruction_sequence,
+    reconstruction_sequences_grid,
     latent_space_pca,
     latent_space_tsne,
     latent_space,
@@ -112,6 +113,13 @@ def display_vae(
     for postfix, patient_group in zip([None, "Expired"], [patients, patients_expired]):
         pat_title = f"- {postfix}" if postfix else ""
         pat_postfix = f"_{postfix.lower()}" if postfix else ""
+
+        show_features = 5
+        reconstruction_sequences_grid(
+            input.cpu().numpy()[patient_group,:,:show_features],
+            x_hat.cpu().numpy()[patient_group,:,:show_features],
+        )
+        savefig(save_dir / f"reconstruction_grid{pat_postfix}.pdf")
 
         for i, pat in enumerate(patient_group):
             reconstruction_sequence(

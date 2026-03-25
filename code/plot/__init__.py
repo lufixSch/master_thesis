@@ -1,6 +1,6 @@
 from .histogram import histograms_with_percentile
 from .som import labeled_som, som_usage, som_trajectory, som_kernel, som_grid
-from .reconstruction import reconstruction_error, feature_reconstruction_error, reconstruction_sequence
+from .reconstruction import reconstruction_error, feature_reconstruction_error, reconstruction_sequence, reconstruction_sequences_grid
 from .latent_space import latent_space_pca, latent_space_tsne, latent_space
 from .util import savefig
 from .timeseries import (
@@ -21,6 +21,7 @@ __all__ = [
     "reconstruction_error",
     "feature_reconstruction_error",
     "reconstruction_sequence",
+    "reconstruction_sequences_grid",
     "savefig",
     "latent_space_pca",
     "latent_space_tsne",
