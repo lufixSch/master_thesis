@@ -29,8 +29,8 @@ def metric_comparison(
     n_experiments = len(experiments)
     n_metrics = len(experiments[0])
 
-    # Create figure and axis
-    fig, ax = plt.subplots(figsize=(0.75 * n_metrics * n_experiments, 4))
+    # Create figure
+    plt.figure(figsize=(0.75 * n_metrics * n_experiments, 4))
 
     x = np.arange(n_metrics)
     bar_width = 0.9 / n_experiments
@@ -39,7 +39,7 @@ def metric_comparison(
     for i, exp in enumerate(experiments):
         offset = i * bar_width - ((n_experiments - 1) * bar_width / 2)
 
-        ax.bar(
+        bars = plt.bar(
             x + offset,
             exp,
             bar_width,
@@ -47,26 +47,48 @@ def metric_comparison(
             color=get_color(i),
             edgecolor="black",
             linewidth=0.5,
+            alpha=0.8,
         )
 
+        for bar, val in zip(bars, exp):
+            height = bar.get_height()
+
+            plt.annotate(
+                f"{val:.0e}" if abs(val) < 1e-3 else f"{val:.3f}",
+                xy=(bar.get_x() + bar.get_width() / 2, height),
+                xytext=(0, 3 if height >= 0 else -3),
+                textcoords="offset points",
+                ha="center",
+                va="bottom" if height >= 0 else "top",
+            )
+
     # Set x-axis tick positions and labels
-    ax.set_xticks(
+    plt.xticks(
         x,
         labels=metric_names,
         rotation=45 if n_experiments == 1 else 0,
         ha="right" if n_experiments == 1 else "center",
     )
 
+    min_val, max_val = (
+        min([e.min() for e in experiments]),
+        max([e.max() for e in experiments]),
+    )
+    max_range = max(abs(min_val), abs(max_val))
+    plt.ylim(
+        0 if min_val >= 0 else min_val - 0.1 * max_range,
+        0 if max_val <= 0 else max_val + 0.1 * max_range,
+    )
+
     if ylabel:
-        ax.set_ylabel(ylabel)
+        plt.ylabel(ylabel)
     if title:
-        ax.set_title(title)
+        plt.title(title)
 
     # Add legend
     if names:
-        ax.legend()
+        plt.legend()
 
-    # Add grid for better readability
-    ax.grid(axis="y", linestyle="--", alpha=0.3)
+    plt.grid(axis="y", linestyle="--", alpha=0.3)
 
     plt.tight_layout()

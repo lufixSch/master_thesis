@@ -3,7 +3,6 @@ import torch
 from .base import ResidualBlock, NormVariant
 from .encoder_decoder import EncoderDecoder
 
-
 class TCNBlock(ResidualBlock):
     """Temporal Convolution Block"""
 

@@ -3,7 +3,7 @@ from numpy import linalg, typing
 
 
 def trajectory_smoothness(trajectories: typing.NDArray) -> float:
-    """Calculates the average distance between adjecent timestamps over all patients
+    """Calculates the average distance between adjacent timestamps over all patients
 
     Args:
         trajectories (np.ndarray): Latent vectors for each patient trajectory [N x T x D]

@@ -61,11 +61,8 @@ def som_labels(
         grid[y, x] += labels[i]
         cnt[y, x] += 1
 
-    # Entries to which no vector is assigned are labeled as 0
-    cnt[cnt == 0] = 1
-    grid[cnt == 0] = 0
-
     if mean:
+        cnt[cnt == 0] = 1  # Ensures no divide by 0. grid[cnt == 0] are 0 anyways
         grid = np.divide(grid, cnt)
 
     if normalize:
@@ -91,7 +88,7 @@ def display_som_clustering(
     som_dim: tuple[int, int],
     save_dir: Path,
 ):
-    som_label = som_labels(centroids, labels, som_dim, normalize=False, scale=False)
+    som_label = som_labels(centroids, labels, som_dim, scale=False)
     morans_weights = som_morans_i_weights(som_dim)
     midx = morans_i(som_label.flatten(), morans_weights)
 
@@ -160,9 +157,7 @@ def display_som(
     # Trajectory
     tr_smoothness = trajectory_smoothness(centroids)
     tr_jerk = trajectory_jerk_score(centroids)
-    print(
-        f"Trajectory | Smoothness: {tr_smoothness:.4}, Jerk: {tr_jerk:.4}"
-    )
+    print(f"Trajectory | Smoothness: {tr_smoothness:.4}, Jerk: {tr_jerk:.4}")
     savemetrics(
         save_dir / "trajectory.json", {"smoothness": tr_smoothness, "jerk": tr_jerk}
     )
@@ -194,7 +189,7 @@ def display_som(
             flat_centroids,
             label,
             dim=som.dim,
-            title=None # "Patient Trajectory for " + title_from_column(name),
+            title=None,  # "Patient Trajectory for " + title_from_column(name),
         )
         som_trajectory(downsample_trajectory(centroids[patients], trajectory_step))
         savefig(save_dir / f"{name}_trajectory.pdf")
@@ -203,7 +198,7 @@ def display_som(
             flat_centroids,
             label,
             dim=som.dim,
-            title=None # "Expired Patient Trajectory " + title_from_column(name),
+            title=None,  # "Expired Patient Trajectory " + title_from_column(name),
         )
         som_trajectory(
             downsample_trajectory(centroids[patients_expired], trajectory_step)

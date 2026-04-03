@@ -666,6 +666,78 @@ def compare_prediction(
     savefig(save_dir / "prediction.pdf")
 
 
+def compare_vae_improvement(
+    experiments_dir: Path,
+    baseline_dir: Path,
+    experiments: dict[str, str],
+    save_dir: Path,
+    subpath: str | None = None,
+):
+    """Compare VAE metrics"""
+
+    json_name = f"{subpath}/trajectory" if subpath else "trajectory"
+    prefix = "improv_" + (f"{subpath}_" if subpath else "")
+
+    metrics = [
+        get_experiment_improvement_by_path(
+            experiments_dir / dir,
+            baseline_dir / dir,
+            json_name,
+            [
+                "smoothness",
+                "jerk",
+            ],
+        )
+        for dir in experiments.values()
+    ]
+
+    metric_comparison(
+        *metrics,
+        names=list(experiments.keys()),
+        metric_names=[
+            "Smoothness",
+            "Jerk",
+        ],
+        title=None,
+    )
+    savefig(save_dir / f"{prefix}trajectory.pdf")
+
+
+def compare_vae(
+    experiments_dir: Path,
+    experiments: dict[str, str],
+    save_dir: Path,
+    subpath: str | None = None,
+):
+    """Compare VAE metrics"""
+
+    json_name = f"{subpath}/trajectory" if subpath else "trajectory"
+    prefix = f"{subpath}_" if subpath else ""
+
+    metrics = [
+        get_experiment_by_path(
+            experiments_dir / dir,
+            json_name,
+            [
+                "smoothness",
+                "jerk",
+            ],
+        )[0]
+        for dir in experiments.values()
+    ]
+
+    metric_comparison(
+        *metrics,
+        names=list(experiments.keys()),
+        metric_names=[
+            "Smoothness",
+            "Jerk",
+        ],
+        title=None,
+    )
+    savefig(save_dir / f"{prefix}trajectory.pdf")
+
+
 def main():
     """
     Compare multiple batched DSOM experiments
@@ -682,6 +754,7 @@ def main():
     )
     parser.add_argument(
         "--out",
+        type=Path,
         help="Output directory for the plots (if none is provided the input directory will be used as a base)",
     )
 
@@ -727,6 +800,13 @@ def main():
         save_dir,
     )
 
+    compare_vae(
+        experiments_dir,
+        experiments,
+        save_dir,
+    )
+    compare_vae(experiments_dir, experiments, save_dir, subpath="ft")
+
     if baseline_dir:
         compare_som_improvement(
             experiments_dir, baseline_dir, experiments, save_dir, args.main
@@ -742,4 +822,13 @@ def main():
 
         compare_prediction_improvement(
             experiments_dir, baseline_dir, experiments, save_dir
+        )
+
+        compare_vae_improvement(experiments_dir, baseline_dir, experiments, save_dir)
+        compare_vae_improvement(
+            experiments_dir,
+            baseline_dir,
+            experiments,
+            save_dir,
+            subpath="ft",
         )
