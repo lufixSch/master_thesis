@@ -280,8 +280,8 @@ class RiskScoreFeature(HybridFeature):
             self.discharge_column
         ].to_numpy()
 
-        R0 = 0.0 if np.isnan(mortality) else mortality
-        RT = discharge / len(self.cat.categories)
+        R0 = 0.0 if np.isnan(mortality) or (mortality < 0) else mortality
+        RT = discharge / (len(self.cat.categories) - 1)
 
         # Create empty DataFrame with time index
         time_index = pd.timedelta_range(start=start, end=end, freq=resolution)
@@ -297,6 +297,9 @@ class RiskScoreFeature(HybridFeature):
 
         assert not timegrid[column].isna().any(), (
             f"Contained NaN with: R0: {R0}, RT: {RT}, start: {start}, end: {end}, resolution: {resolution}, T0: {T0}, t: {T}, mortality: {mortality}, discharge: {discharge}"
+        )
+        assert not (timegrid[column] < 0).any(), (
+            f"Contained Negative with: R0: {R0}, RT: {RT}, start: {start}, end: {end}, resolution: {resolution}, T0: {T0}, t: {T}, mortality: {mortality}, discharge: {discharge}"
         )
 
         return timegrid
@@ -330,47 +333,6 @@ def hybrid_encoding_configs(
         }
         for name, feat in features.items()
     }
-
-
-def risk_score(
-    patient: int,
-    dischargeTable: eICUTable,
-    apacheTable: eICUTable,
-    start: Timedelta,
-    end: Timedelta,
-    resolution: str,
-    k: float,
-    apache_version: str,
-    mortality_column: str,
-    discharge_column: str,
-    discharge_feature: HybridGroupedCategoricalFeature,
-) -> DataFrame:
-    """Creates a risk score function based on the apache predicted mortality and the discharge classes"""
-
-    df_apache = apacheTable.where(f"patientunitstayid={patient}")
-    df_apache = df_apache[df_apache["apacheVersion"] == apache_version]
-
-    mortality = cast(Series, df_apache[mortality_column])
-
-    df_discharge = dischargeTable.where(f"patientunitstayid={patient}")
-    discharge = discharge_feature.cat.encode(df_discharge, discharge_column)[
-        discharge_column
-    ].iloc[0]
-
-    R0 = mortality
-    RT = discharge / len(discharge_feature.cat.categories)
-
-    # Create empty DataFrame with time index
-    time_index = pd.timedelta_range(start=start, end=end, freq=resolution)
-    timegrid = pd.DataFrame(index=time_index)
-
-    t = time_index.total_seconds() / 60
-    T0 = cast(float, time_index.min())
-    T = cast(float, time_index.max())
-
-    timegrid["risk"] = R0 + (RT - R0) / (1 + np.exp(-k * (t - T0 - (T - T0) / 2)))
-
-    return timegrid
 
 
 def _hybrid_create_timegrid_patient(
