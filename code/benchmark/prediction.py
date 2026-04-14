@@ -11,9 +11,9 @@ from ..training import torch_deterministic, PredictionTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import DeepMultiVariablePredictor, Classifier, Regressor, ProbVAE
-from ..plot import savefig, roc_curve, prc_curve, prediction_error
+from ..plot import savefig, roc_curve, prc_curve, prediction_error, prediction_sequence
 
-from .util import savemetrics
+from .util import savemetrics, pick_patient_groups, title_from_column
 
 
 def calculate_fpr(
@@ -92,6 +92,7 @@ def display_regressor_performance(
     regressors: dict[str, Regressor],
     input: torch.Tensor,
     input_static: torch.Tensor,
+    labels: torch.Tensor,
     targets: dict[str, np.ndarray],
     rng: RandomState = RandomState(),
 ):
@@ -106,13 +107,31 @@ def display_regressor_performance(
     predictions = {k: p.cpu().numpy() for k, p in predictions.items()}
     targets = {k: t for k, t in targets.items() if k in regressors.keys()}
 
-    prediction_mse = prediction_error(targets, predictions_flat, title=None)
+    prediction_mse, prediction_median = prediction_error(targets, predictions_flat, title=None)
     savefig(save_dir / "prediction_error.pdf")
     plt.clf()
 
+    mortality_rate = labels[:, -1, 0].cpu().numpy()
+    patients, patients_expired = pick_patient_groups(3, list(mortality_rate), rng)
+    print(f"Picked Patients:           {patients}")
+    print(f"Picked Patients (Expired): {patients_expired}")
+
+    seq_patients = [patients_expired[0], patients[0], patients[1]]
+    for key, target in targets.items():
+        target = target.reshape(input.shape[0], input.shape[1], -1)[seq_patients]
+        prediction = predictions[key][seq_patients]
+
+        prediction_sequence(
+            target,
+            prediction,
+            names=[f"Patient {idx}" for idx in seq_patients],
+            ylabel=title_from_column(key)
+        )
+        savefig(save_dir / f"prediction_sequence_{key}.pdf")
+
     for name in prediction_mse.keys():
-        print(f"{name:28}| MSE: {prediction_mse[name]:.4}")
-    savemetrics(save_dir / "prediction.json", {"mse": prediction_mse})
+        print(f"{name:28}| MSE: {prediction_mse[name]:.4}, Median: {prediction_median[name]:.4}")
+    savemetrics(save_dir / "prediction.json", {"mse": prediction_mse, "median": prediction_median})
 
 
 def main():
@@ -227,6 +246,7 @@ def main():
             {k: m for k, m in model.predictor.predictor_items if isinstance(m, Regressor)},
             input,
             input_static,
+            labels,
             targets,
             rng,
         )

@@ -172,8 +172,8 @@ def display_som(
 
     for name, idx in label_names.items():
         label = (
-            labels.cpu().flatten(0, 1).numpy()[:, idx].astype(np.int64)
-        )  # Ensures integer labels
+            labels.cpu().flatten(0, 1).numpy()[:, idx]
+        )
 
         clustering_stats[name] = display_som_clustering(
             name,
@@ -204,6 +204,10 @@ def display_som(
             downsample_trajectory(centroids[patients_expired], trajectory_step)
         )
         savefig(save_dir / f"{name}_trajectory_expired.pdf")
+
+        labeled_som(flat_centroids, label, dim=som.dim, title=None, mean=False)
+        savefig(save_dir / f"{name}_count.pdf")
+
 
     savemetrics(save_dir / "som_clustering.json", clustering_stats)
 

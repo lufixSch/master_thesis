@@ -565,6 +565,34 @@ def compare_prediction_improvement(
     )
     savefig(save_dir / "improv_roc.pdf")
 
+    metrics = [
+        get_experiment_improvement_by_path(
+            experiments_dir / dir,
+            baseline_dir / dir,
+            json_name,
+            [
+                "prc.mortality",
+                "prc.mortality_6",
+                "prc.mortality_12",
+                "prc.mortality_24",
+            ],
+        )
+        for dir in experiments.values()
+    ]
+
+    metric_comparison(
+        *metrics,
+        names=list(experiments.keys()),
+        metric_names=[
+            "Mortality",
+            "Mortality (6h)",
+            "Mortality (12h)",
+            "Mortality (24h)",
+        ],
+        title=None,
+    )
+    savefig(save_dir / "improv_prc.pdf")
+
     json_name = "ft/prediction"
 
     metrics = [
@@ -633,6 +661,33 @@ def compare_prediction(
         title=None,
     )
     savefig(save_dir / "roc.pdf")
+
+    metrics = [
+        get_experiment_by_path(
+            experiments_dir / dir,
+            json_name,
+            [
+                "prc.mortality",
+                "prc.mortality_6",
+                "prc.mortality_12",
+                "prc.mortality_24",
+            ],
+        )[0]
+        for dir in experiments.values()
+    ]
+
+    metric_comparison(
+        *metrics,
+        names=list(experiments.keys()),
+        metric_names=[
+            "Mortality",
+            "Mortality (6h)",
+            "Mortality (12h)",
+            "Mortality (24h)",
+        ],
+        title=None,
+    )
+    savefig(save_dir / "prc.pdf")
 
     json_name = "ft/prediction"
 

@@ -7,6 +7,18 @@ import matplotlib.pyplot as plt
 from .util import get_color
 
 
+def _set_ticks(dim: tuple[int, int], ax: Axes | None = None):
+    x_ticks = np.arange(0, dim[0], 2)
+    y_ticks = np.arange(0, dim[1], 2)
+
+    if ax:
+        ax.set_xticks(x_ticks)
+        ax.set_yticks(y_ticks)
+    else:
+        plt.xticks(x_ticks)
+        plt.yticks(y_ticks)
+
+
 def labeled_som(
     centroids: ndarray,
     labels: ndarray,
@@ -45,6 +57,8 @@ def labeled_som(
     plt.xlabel("X")
     plt.ylabel("Y")
 
+    _set_ticks(dim)
+
     if title:
         plt.title(title)
 
@@ -73,6 +87,8 @@ def som_usage(
     plt.colorbar()
     plt.xlabel("X")
     plt.ylabel("Y")
+
+    _set_ticks(dim)
 
     if title:
         plt.title(title)
@@ -131,6 +147,7 @@ def som_grid(labels: ndarray, dim: tuple[int, int], title: str | None = "SOM Gri
             som_grid, cmap="viridis", origin="lower", interpolation="nearest"
         )
         plt.colorbar(im, ax=axis, shrink=0.8, aspect=20)
+        _set_ticks(dim, ax=axis)
 
     plt.tight_layout()
 

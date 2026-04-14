@@ -9,7 +9,7 @@ from .timeseries import (
     timeseries_max_missing,
 )
 from .classification import roc_curve, prc_curve
-from .prediction import prediction_error
+from .prediction import prediction_error, prediction_sequence
 from .metric import metric_comparison
 
 __all__ = [
@@ -33,5 +33,6 @@ __all__ = [
     "roc_curve",
     "prc_curve",
     "prediction_error",
+    "prediction_sequence",
     "metric_comparison"
 ]

@@ -88,7 +88,7 @@ def feature_reconstruction_error(
 
 
 def reconstruction_sequence(
-    original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray
+    original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray,
 ):
     """Plot original and reconstructed sequences for each feature in subplots.
 

@@ -207,6 +207,7 @@ def main():
                     },
                     input,
                     input_static,
+                    labels,
                     targets,
                     rng_4,
                 )
@@ -345,6 +346,7 @@ def _run_single_batch_job(
                     },
                     input,
                     input_static,
+                    labels,
                     targets,
                     rng_4,
                 )
