@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from .experiment import get_experiment_by_path, get_experiment_improvement_by_path
-from ..plot import metric_comparison, savefig
+from ..plot import metric_comparison, savefig, set_font_sizes
 
 
 def compare_som_improvement(
@@ -31,7 +31,7 @@ def compare_som_improvement(
 
     metric_comparison(
         *metrics,
-        names=list(experiments.keys()),
+        names=None, # list(experiments.keys()),
         metric_names=["Mortality", "Mortality (24h)", "APACHE"],
         title=None,
     )
@@ -295,7 +295,7 @@ def compare_som(
 
     metric_comparison(
         *metrics,
-        names=list(experiments.keys()),
+        names=None, # list(experiments.keys()),
         metric_names=["Mortality", "Mortality (24h)", "APACHE"],
         title=None,
     )
@@ -783,7 +783,7 @@ def compare_vae(
 
     metric_comparison(
         *metrics,
-        names=list(experiments.keys()),
+        names=list(experiments.keys()) if subpath is not None else None,
         metric_names=[
             "Smoothness",
             "Jerk",
@@ -837,6 +837,8 @@ def main():
     save_dir: Path = args.out or args.dir
 
     labels_map = json.loads(args.labels) if args.labels else None
+
+    set_font_sizes(12, 22, 16)
 
     experiments = (
         {name: dir for dir, name in labels_map.items()}

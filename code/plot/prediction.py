@@ -46,7 +46,8 @@ def prediction_sequence(
     original: np.ndarray,
     prediction: np.ndarray,
     names: list[str] | None = None,
-    ylabel: str = "Value",
+    legend: bool = True,
+    ylabels: bool = True
 ):
     """Plot original and predicted sequences for multiple patients.
 
@@ -56,10 +57,14 @@ def prediction_sequence(
     """
 
     n_patients = original.shape[0]
-    y_min, y_max = original.min() - 0.1, original.max() + 0.1
+    y_min, y_max = original.min() - 0.1 if original.min() < 0 else 0, original.max() + 0.1
+
+
+    time_steps = original.shape[1]
+    xticks = np.linspace(0, time_steps, num=5)
 
     # Create subplots - 1 row per feature
-    fig, axes = plt.subplots(n_patients, 1, figsize=(3, 2 * n_patients))
+    fig, axes = plt.subplots(n_patients, 1, figsize=(4, 2 * n_patients))
 
     if n_patients == 1:
         axes = [axes]  # Handle single feature case
@@ -74,12 +79,18 @@ def prediction_sequence(
         axis.plot(original[i], label="Label", alpha=0.7)
         axis.plot(prediction[i], label="Prediction", alpha=0.7)
         axis.set_ylim(y_min, y_max)
-        axis.set_title(names[i])
-        axis.set_xlabel("Time Step")
-        axis.set_ylabel(ylabel)
+        axis.set_xticks(xticks, [])  # fixed xticks without labels
 
-        if i == 0:
+        if ylabels:
+            axis.set_ylabel(names[i])
+
+        if i == 0 and legend:
             axis.legend()
+        if i == n_patients - 1:
+            axis.set_xlabel("Time Step")
+            axis.set_xticks(
+                xticks, xticks.astype("int16")
+            )  # Show default labels for xticks
 
         axis.grid(True)
 

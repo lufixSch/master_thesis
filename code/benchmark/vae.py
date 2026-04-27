@@ -20,6 +20,7 @@ from ..plot import (
     latent_space_tsne,
     latent_space,
     savefig,
+    set_font_sizes,
 )
 from .util import savemetrics, pick_patient_groups
 
@@ -37,6 +38,8 @@ def display_vae(
     input_columns: list[str] | None = None,
 ):
     """Display different VAE metrics"""
+
+    set_font_sizes(12, 22, 18)
 
     ## Reconstruction Error
     z_dist = model.encode(input, input_static)
@@ -125,6 +128,7 @@ def display_vae(
             feature_names=input_columns[:show_features]
             if input_columns is not None
             else None,
+            legend=False,
         )
         savefig(save_dir / f"reconstruction_grid{pat_postfix}.pdf")
 

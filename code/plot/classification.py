@@ -49,6 +49,8 @@ def roc_curve(
     if title:
         plt.title(title)
 
+    plt.tight_layout()
+
     return auc_score
 
 
@@ -100,5 +102,7 @@ def prc_curve(
 
     if title:
         plt.title(title)
+
+    plt.tight_layout()
 
     return auprc_score

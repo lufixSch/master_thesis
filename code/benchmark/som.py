@@ -11,12 +11,7 @@ from ..training import torch_deterministic, SomTrainingConfig, VaeTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import SOM, ProbVAE
-from ..plot import (
-    som_usage,
-    som_trajectory,
-    labeled_som,
-    savefig,
-)
+from ..plot import som_usage, som_trajectory, labeled_som, savefig, set_font_sizes
 from .util import (
     savemetrics,
     pick_patient_groups,
@@ -128,6 +123,8 @@ def display_som(
 ):
     """Display different SOM metrics"""
 
+    set_font_sizes(14, 24, 22)
+
     # Pass Training data through SOM
     train_centroids = np.array([])
     for i in range(0, train_input.shape[0], BATCH_SIZE):
@@ -171,9 +168,7 @@ def display_som(
     clustering_stats = {}
 
     for name, idx in label_names.items():
-        label = (
-            labels.cpu().flatten(0, 1).numpy()[:, idx]
-        )
+        label = labels.cpu().flatten(0, 1).numpy()[:, idx]
 
         clustering_stats[name] = display_som_clustering(
             name,
@@ -207,7 +202,6 @@ def display_som(
 
         labeled_som(flat_centroids, label, dim=som.dim, title=None, mean=False)
         savefig(save_dir / f"{name}_count.pdf")
-
 
     savemetrics(save_dir / "som_clustering.json", clustering_stats)
 

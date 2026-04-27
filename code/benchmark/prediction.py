@@ -11,7 +11,7 @@ from ..training import torch_deterministic, PredictionTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import DeepMultiVariablePredictor, Classifier, Regressor, ProbVAE
-from ..plot import savefig, roc_curve, prc_curve, prediction_error, prediction_sequence
+from ..plot import savefig, roc_curve, prc_curve, prediction_error, prediction_sequence, set_font_sizes
 
 from .util import savemetrics, pick_patient_groups, title_from_column
 
@@ -52,6 +52,8 @@ def display_classifier_performance(
     rng: RandomState = RandomState(),
 ):
     """Display performance of classifiers"""
+
+    set_font_sizes(12, 22, 18)
 
     z = vae.encode(input, input_static).mean
     prediction_probs = {
@@ -98,6 +100,8 @@ def display_regressor_performance(
 ):
     """Display performance of classifiers"""
 
+    set_font_sizes(12, 22, 18)
+
     z = vae.encode(input, input_static).mean
     predictions = {name: regressor.predict(z) for name, regressor in regressors.items()}
 
@@ -125,9 +129,18 @@ def display_regressor_performance(
             target,
             prediction,
             names=[f"Patient {idx}" for idx in seq_patients],
-            ylabel=title_from_column(key)
+            legend=False
         )
         savefig(save_dir / f"prediction_sequence_{key}.pdf")
+
+        # Same Plot without ylabels and ticks for side by side
+        prediction_sequence(
+            target,
+            prediction,
+            legend=False,
+            ylabels=False
+        )
+        savefig(save_dir / f"prediction_sequence_{key}_no_label.pdf")
 
     for name in prediction_mse.keys():
         print(f"{name:28}| MSE: {prediction_mse[name]:.4}, Median: {prediction_median[name]:.4}")

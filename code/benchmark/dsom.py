@@ -220,6 +220,7 @@ def _run_single_batch_job(
     data_dir: Path,
     train_data_dir: Path,
     seed: int | None,
+    trajectory_step: int | None,
     random_static: bool,
     device: str,
 ):
@@ -308,6 +309,7 @@ def _run_single_batch_job(
                 labels,
                 {col: slice[0] for col, (_, __, slice) in label_config.items()},
                 rng_1,
+                trajectory_step
             )
             display_vae(
                 save_dir,
@@ -396,6 +398,11 @@ def batch():
         help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
     parser.add_argument(
+        "--trajectory-step",
+        type=int,
+        help="Step size for patient trajectory downsampling",
+    )
+    parser.add_argument(
         "--random-static",
         action="store_true",
         help="Whether to use random values as static data",
@@ -423,6 +430,7 @@ def batch():
                     args.data,
                     args.train_data,
                     args.seed,
+                    args.trajectory_step,
                     args.random_static,
                     args.device,
                 )

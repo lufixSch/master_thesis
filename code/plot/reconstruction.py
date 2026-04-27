@@ -88,7 +88,9 @@ def feature_reconstruction_error(
 
 
 def reconstruction_sequence(
-    original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray,
+    original: np.ndarray,
+    reconstructed: np.ndarray,
+    mean: np.ndarray,
 ):
     """Plot original and reconstructed sequences for each feature in subplots.
 
@@ -131,6 +133,7 @@ def reconstruction_sequences_grid(
     reconstructed: np.ndarray,
     names: list[str] | None = None,
     feature_names: list[str] | None = None,
+    legend: bool = True,
 ):
     """Plot original and reconstructed sequences for each feature and for multiple sequences in a grid
 
@@ -168,6 +171,8 @@ def reconstruction_sequences_grid(
         axes = typing.cast(np.ndarray, axes)
 
     time_axis = np.arange(time_steps)
+    xticks = np.linspace(0, time_steps, num=5)
+    yticks = [0, 0.5, 1]
 
     for i in range(n_entries):
         for j in range(n_features):
@@ -182,18 +187,24 @@ def reconstruction_sequences_grid(
                 time_axis, recon_seq, label="Reconstructed", alpha=0.7, linewidth=2
             )
             axis.set_ylim(-0.1, 1.1)
+            axis.set_yticks(yticks, [])  # fixed yticks without labels
+            axis.set_xticks(xticks, [])  # fixed xticks without labels
             axis.grid(True)
 
             # Don't repeat labels/titles
             if i == 0:
-                axis.set_title(f"{feature_names[j]}", fontsize=10)
+                axis.set_title(f"{feature_names[j]}")
             if i == n_entries - 1:
                 axis.set_xlabel("Time Step")
+                axis.set_xticks(
+                    xticks, xticks.astype("int16")
+                )  # Show default labels for xticks
             if j == 0:
                 axis.set_ylabel(names[i])
+                axis.set_yticks(yticks, yticks)  # Show default labels for yticks
 
             # Only show legend once
-            if i == 0 and j == 0:
+            if i == 0 and j == 0 and legend:
                 axis.legend()
 
     plt.tight_layout()

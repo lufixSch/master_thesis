@@ -49,7 +49,9 @@ def downsample_trajectory(trajectories: ndarray, step: int | None = None):
     if step is None:
         return trajectories
 
-    n = arange(start=0, stop=trajectories.shape[1], step=step)
+    n = arange(start=0, stop=trajectories.shape[1], step=step) + (
+        step - 1
+    )  # ensure, last sample is always included after downsampling
 
     res = trajectories[:, n]
 
@@ -75,5 +77,3 @@ def title_from_column(column_name: str):
     return " ".join(parts).title() + (
         f" ({look_ahead}h look ahead)" if look_ahead else ""
     )
-
-

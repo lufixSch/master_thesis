@@ -10,6 +10,8 @@ def metric_comparison(
     metric_names: list[str] | None = None,
     title: str | None = "Comparison of different metrics and experiments",
     ylabel: str | None = None,
+    legend_outside: bool = False,
+    padding: tuple[int, int] = (0, 0)
 ) -> None:
     """Create a Bar plot of the given metrics where each entry per experiment is a metric.
     Experiments are shown side by side on each metric.
@@ -30,7 +32,9 @@ def metric_comparison(
     n_metrics = len(experiments[0])
 
     # Create figure
-    plt.figure(figsize=(0.75 * n_metrics * n_experiments, 4))
+    plt.figure(
+        figsize=(0.8 * n_metrics * n_experiments + padding[0], (5 if n_experiments <= 3 else 4) + padding[1])
+    )
 
     x = np.arange(n_metrics)
     bar_width = 0.9 / n_experiments
@@ -66,8 +70,8 @@ def metric_comparison(
     plt.xticks(
         x,
         labels=metric_names,
-        rotation=45 if n_experiments == 1 else 0,
-        ha="right" if n_experiments == 1 else "center",
+        rotation=45 if n_experiments <= 3 else 0,
+        ha="right" if n_experiments <= 3 else "center",
     )
 
     min_val, max_val = (
@@ -76,8 +80,8 @@ def metric_comparison(
     )
     max_range = max(abs(min_val), abs(max_val))
     plt.ylim(
-        0 if min_val >= 0 else min_val - 0.1 * max_range,
-        0 if max_val <= 0 else max_val + 0.1 * max_range,
+        0 if min_val >= 0 else min_val - 0.15 * max_range,
+        0 if max_val <= 0 else max_val + 0.15 * max_range,
     )
 
     if ylabel:
@@ -87,7 +91,10 @@ def metric_comparison(
 
     # Add legend
     if names:
-        plt.legend()
+        if legend_outside:
+            plt.legend(loc="upper left", bbox_to_anchor=(1.04, 1))
+        else:
+            plt.legend()
 
     plt.grid(axis="y", linestyle="--", alpha=0.3)
 

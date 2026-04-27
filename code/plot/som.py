@@ -1,5 +1,6 @@
 import typing
 from matplotlib.axes import Axes
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 from numpy import ndarray
 import matplotlib.pyplot as plt
@@ -8,8 +9,8 @@ from .util import get_color
 
 
 def _set_ticks(dim: tuple[int, int], ax: Axes | None = None):
-    x_ticks = np.arange(0, dim[0], 2)
-    y_ticks = np.arange(0, dim[1], 2)
+    x_ticks = np.arange(0, dim[0], 5)
+    y_ticks = np.arange(0, dim[1], 5)
 
     if ax:
         ax.set_xticks(x_ticks)
@@ -53,9 +54,7 @@ def labeled_som(
         cmap="viridis",
         origin="lower",  # vmin=np.min(labels), vmax=np.max(labels)
     )
-    plt.colorbar()
-    plt.xlabel("X")
-    plt.ylabel("Y")
+    plt.colorbar(ticks=MaxNLocator(4))
 
     _set_ticks(dim)
 
@@ -84,9 +83,9 @@ def som_usage(
 
     plt.figure(figsize=(4, 3))
     plt.imshow(cnt, cmap="viridis", origin="lower")
-    plt.colorbar()
-    plt.xlabel("X")
-    plt.ylabel("Y")
+    plt.colorbar(ticks=MaxNLocator(4))
+    # plt.xlabel("X")
+    # plt.ylabel("Y")
 
     _set_ticks(dim)
 
@@ -146,7 +145,7 @@ def som_grid(labels: ndarray, dim: tuple[int, int], title: str | None = "SOM Gri
         im = axis.imshow(
             som_grid, cmap="viridis", origin="lower", interpolation="nearest"
         )
-        plt.colorbar(im, ax=axis, shrink=0.8, aspect=20)
+        plt.colorbar(im, ax=axis, shrink=0.8, aspect=20, ticks=MaxNLocator(4))
         _set_ticks(dim, ax=axis)
 
     plt.tight_layout()
