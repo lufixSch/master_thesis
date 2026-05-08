@@ -1,0 +1,140 @@
+{
+  "mortality": [
+    "Classifier",
+    {
+      "num_classes": 2,
+      "encoding_type": "label"
+    },
+    [
+      0,
+      1
+    ]
+  ],
+  "mortality_6": [
+    "Classifier",
+    {
+      "num_classes": 2,
+      "encoding_type": "label"
+    },
+    [
+      1,
+      2
+    ]
+  ],
+  "mortality_12": [
+    "Classifier",
+    {
+      "num_classes": 2,
+      "encoding_type": "label"
+    },
+    [
+      2,
+      3
+    ]
+  ],
+  "mortality_24": [
+    "Classifier",
+    {
+      "num_classes": 2,
+      "encoding_type": "label"
+    },
+    [
+      3,
+      4
+    ]
+  ],
+  "discharge": [
+    "Classifier",
+    {
+      "num_classes": 4,
+      "encoding_type": "label"
+    },
+    [
+      4,
+      5
+    ]
+  ],
+  "discharge_6": [
+    "Classifier",
+    {
+      "num_classes": 4,
+      "encoding_type": "label"
+    },
+    [
+      5,
+      6
+    ]
+  ],
+  "discharge_12": [
+    "Classifier",
+    {
+      "num_classes": 4,
+      "encoding_type": "label"
+    },
+    [
+      6,
+      7
+    ]
+  ],
+  "discharge_24": [
+    "Classifier",
+    {
+      "num_classes": 4,
+      "encoding_type": "label"
+    },
+    [
+      7,
+      8
+    ]
+  ],
+  "apache": [
+    "Regressor",
+    {
+      "bounded": false
+    },
+    [
+      8,
+      9
+    ]
+  ],
+  "apache_6": [
+    "Regressor",
+    {
+      "bounded": false
+    },
+    [
+      9,
+      10
+    ]
+  ],
+  "apache_12": [
+    "Regressor",
+    {
+      "bounded": false
+    },
+    [
+      10,
+      11
+    ]
+  ],
+  "apache_24": [
+    "Regressor",
+    {
+      "bounded": false
+    },
+    [
+      11,
+      12
+    ]
+  ],
+  "risk": [
+    "Regressor",
+    {
+      "bounded": false
+    },
+    [
+      12,
+      13
+    ]
+  ]
+}

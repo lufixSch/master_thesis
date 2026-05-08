@@ -1,0 +1,22 @@
+{
+    "mean": {
+        "missing_values": 47.582327923121404,
+        "missing_patients": 42.10906614254623,
+        "frequency": 6.155322425240148
+    },
+    "missing_values": {
+        "heartrate": 0.47169854415347723,
+        "st1": 61.40704758729025,
+        "systemicmean": 80.86823763792049
+    },
+    "missing_patients": {
+        "heartrate": 0.28729820412692897,
+        "st1": 50.400609860447744,
+        "systemicmean": 75.63929036306402
+    },
+    "frequency": {
+        "heartrate": 11.742872630966579,
+        "st1": 5.0402923434029905,
+        "systemicmean": 1.682802301350877
+    }
+}

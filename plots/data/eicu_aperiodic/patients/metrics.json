@@ -1,0 +1,22 @@
+{
+    "mean": {
+        "missing_values": 8.178955721308993,
+        "missing_patients": 0.09813232035454551,
+        "frequency": 1.8806010673717815
+    },
+    "missing_values": {
+        "noninvasivediastolic": 8.34387614580247,
+        "noninvasivemean": 7.841882082457169,
+        "noninvasivesystolic": 8.351108935667337
+    },
+    "missing_patients": {
+        "noninvasivediastolic": 0.1044634377967757,
+        "noninvasivemean": 0.08547008547008517,
+        "noninvasivesystolic": 0.1044634377967757
+    },
+    "frequency": {
+        "noninvasivediastolic": 1.8771360681732017,
+        "noninvasivemean": 1.8876586211841289,
+        "noninvasivesystolic": 1.8770085127580138
+    }
+}
