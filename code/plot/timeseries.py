@@ -4,6 +4,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from pandas import DataFrame, Series
 
+from .util import style_bar_plot
+
 linestyles = ["-", "--", "-.", ":"]
 
 
@@ -62,7 +64,7 @@ def timeseries_multiple(
     plt.subplots_adjust(right=0.85)  # Make space for legend
 
 
-def timeseries_frequency(
+def timeseries_frequency_hist(
     df: DataFrame,
     ignore_columns: list[str] = [],
     include_columns: list[str] | None = None,
@@ -128,7 +130,47 @@ def timeseries_frequency(
     plt.tight_layout()
 
 
-def timeseries_max_missing(
+def timeseries_frequency(
+    df: DataFrame,
+    ignore_columns: list[str] = [],
+    include_columns: list[str] | None = None,
+) -> dict[str, float]:
+    """Plot the average frequency (per patient) of measurements for each column
+
+    Returns frequency for each column
+    """
+
+    if include_columns:
+        columns = include_columns
+    else:
+        columns = [col for col in df.columns if col not in ignore_columns]
+
+    # Calculate measurement counts per patient per column
+    measurement_freq: dict[str, Series] = {}
+
+    df_time = typing.cast(
+        Series, df.reset_index(level="time").groupby(level="patientunitstayid")["time"]
+    )
+    ts_diff = (df_time.max() - df_time.min()).apply(lambda t: t.total_seconds() / 3600)
+
+    for col in columns:
+        cnt = typing.cast(Series, df.groupby(level="patientunitstayid")[col]).count()
+        measurement_freq[col] = cnt / ts_diff
+        measurement_freq[col] = measurement_freq[col][
+            np.isfinite(measurement_freq[col])
+        ].mean()
+
+    plt.figure(figsize=(max(1 * len(columns), 4), 5))
+
+    bars = plt.bar(
+        list(measurement_freq.keys()), list(measurement_freq.values()), alpha=0.8
+    )
+    style_bar_plot(bars, "Frequency (1/h)", list(measurement_freq.values()))
+
+    return {key: float(val) for key, val in measurement_freq.items()}
+
+
+def timeseries_max_missing_hist(
     df: DataFrame,
     ignore_columns: list[str] = [],
     include_columns: list[str] | None = None,
@@ -136,7 +178,7 @@ def timeseries_max_missing(
     use_log: bool = False,
     show_mean: bool = True,
 ):
-    """Plot the longest time (per patient) without any measurement for each column"""
+    """Plot the longest time (per patient) without any measurement as histogram for each column"""
 
     if include_columns:
         columns = include_columns
@@ -180,7 +222,7 @@ def timeseries_max_missing(
             axes[i].text(
                 mean_missing,
                 axes[i].get_ylim()[1] * 0.95,
-                f"Mean: {mean_missing:.2f}h",
+                f"Mean: {mean_missing:.4f}h",
                 color="r",
                 verticalalignment="top",
             )
@@ -190,3 +232,42 @@ def timeseries_max_missing(
         axes[j].axis("off")
 
     plt.tight_layout()
+
+
+def timeseries_missing(
+    df: DataFrame,
+    ignore_columns: list[str] = [],
+    include_columns: list[str] | None = None,
+    aggregation: typing.Literal["max", "mean"] = "mean",
+):
+    """Plot the longest time (per patient) without any measurement (average over all patients) for each column"""
+
+    if include_columns:
+        columns = include_columns
+    else:
+        columns = [col for col in df.columns if col not in ignore_columns]
+
+    # Calculate longest missing time per patient per column
+    max_missing: dict[str, Series] = {}
+
+    for col in columns:
+        diff_times = (
+            df[col]
+            .reset_index(level="time")
+            .dropna()
+            .groupby(level="patientunitstayid")["time"]
+            .diff()
+        )
+        missing_times = diff_times.groupby(level="patientunitstayid")
+
+        if aggregation == "max":
+            missing_times = missing_times.max()
+        else:
+            missing_times = missing_times.mean()
+
+        max_missing[col] = missing_times.dropna().dt.total_seconds().mean() / 3600
+
+    plt.figure(figsize=(1 * len(columns), 5))
+
+    bars = plt.bar(list(max_missing.keys()), list(max_missing.values()), alpha=0.8)
+    style_bar_plot(bars, "Time (h)", list(max_missing.values()), unit="h")

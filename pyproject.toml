@@ -19,6 +19,9 @@ dependencies = [
 ]
 
 [project.scripts]
+# Scripts
+select_plot = "rlhpd.scripts.select_plot:main"
+
 # Data analysis
 analyze = "rlhpd.data.analyze:main"
 

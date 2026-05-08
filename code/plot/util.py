@@ -32,14 +32,21 @@ def style_bar_plot(
     """Style Bar plot and add values"""
 
     plt.ylabel(ylabel)
-    plt.ylim(0, max(values) * 1.1)
+    plt.ylim(0, max(values) * 1.15)
     plt.xticks(rotation=45, ha="right")
 
     for bar, val in zip(bars, values):
         height = bar.get_height()
         plt.annotate(
             # f"{val:.2f}{unit}",
-            (f"{val:.0e}" if abs(val) < 1e-3 else f"{val:.3f}") + unit,
+            (
+                f"{val:.0e}"
+                if abs(val) < 1e-3
+                else f"{val:.0f}"
+                if abs(val) >= 10
+                else f"{val:.2f}"
+            )
+            + unit,
             xy=(bar.get_x() + bar.get_width() / 2, height),
             xytext=(0, 3),
             textcoords="offset points",
@@ -47,6 +54,8 @@ def style_bar_plot(
             va="bottom",
         )
 
+    plt.margins(x=0)
+    plt.xlim(-0.6, len(values) - 0.4)
     plt.grid(axis="y", linestyle="--", alpha=0.3)
     plt.tight_layout()
 

@@ -1,4 +1,5 @@
-.aider*
+.nextcloudsync.log
+.sync_*
 
 __pycache__/
 **.egg-info
@@ -8,6 +9,9 @@ dist/
 /logs/
 /models/
 /demos/
+
+report/assets
+report/slides*
 
 !/plots
 /plots/*
