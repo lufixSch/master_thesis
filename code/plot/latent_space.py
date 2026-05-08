@@ -9,7 +9,7 @@ from sklearn.decomposition import PCA
 def latent_space_tsne(
     embeddings: np.ndarray,
     labels: np.ndarray,
-    title: str = "t-SNE Latent Space Representation",
+    title: str | None = "t-SNE Latent Space Representation",
     seed: int | None = None,
     components: int = 2,
 ) -> tuple[np.ndarray, TSNE, list[tuple[float, float]]]:
@@ -38,7 +38,7 @@ def latent_space_tsne(
 def latent_space_pca(
     embeddings: np.ndarray,
     labels: np.ndarray,
-    title: str = "PCA Latent Space Representation",
+    title: str | None = "PCA Latent Space Representation",
     components: int = 2,
 ) -> tuple[np.ndarray, PCA, list[tuple[float, float]]]:
     """Visualize the latent space using PCA.
@@ -65,7 +65,7 @@ def latent_space_pca(
 def latent_space(
     embeddings: np.ndarray,
     labels: np.ndarray,
-    title="Latent Space Representation",
+    title: str | None = "Latent Space Representation",
     connect: bool = False,
     clim: tuple[float, float] | None = None,
     nlim: list[tuple[float, float]] | None = None,
@@ -89,7 +89,7 @@ def latent_space(
     n_plots = embeddings.shape[-1] - 1
     assert n_plots > 0
 
-    fig, axes = plt.subplots(n_plots, 1, figsize=(10, 8 * n_plots))
+    fig, axes = plt.subplots(n_plots, 1, figsize=(4, 3.5 * n_plots))
 
     if n_plots == 1:
         axes = [axes]  # Handle single plot case
@@ -117,7 +117,7 @@ def latent_space(
             embeddings_2d[:, 1],
             c=labels,
             cmap="viridis",
-            s=5,
+            s=3,
         )
 
         # Set limits if provided
@@ -143,8 +143,11 @@ def latent_space(
         axis.set_xlabel("Dimension 0")
         axis.set_ylabel(f"Dimension {n + 1}")
 
-    fig.suptitle(title)
-    fig.tight_layout(rect=(0., 0.01, 1., 0.99))
+    if title:
+        fig.suptitle(title)
+        fig.tight_layout(rect=(0.0, 0.01, 1.0, 0.99))
+    else:
+        fig.tight_layout()
 
     # Return the limits for all dimensions
     return dim_limits

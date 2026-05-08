@@ -15,10 +15,12 @@ from ..plot import (
     reconstruction_error,
     feature_reconstruction_error,
     reconstruction_sequence,
+    reconstruction_sequences_grid,
     latent_space_pca,
     latent_space_tsne,
     latent_space,
     savefig,
+    set_font_sizes,
 )
 from .util import savemetrics, pick_patient_groups
 
@@ -26,15 +28,18 @@ from .util import savemetrics, pick_patient_groups
 def display_vae(
     save_dir: Path,
     model: ProbVAE,
-    train_input,
-    train_input_static,
-    train_labels,
+    train_input: torch.Tensor,
+    train_input_static: torch.Tensor,
+    train_labels: torch.Tensor,
     input: torch.Tensor,
     input_static: torch.Tensor,
     labels: torch.Tensor,
     rng: RandomState = RandomState(),
+    input_columns: list[str] | None = None,
 ):
     """Display different VAE metrics"""
+
+    set_font_sizes(12, 22, 18)
 
     ## Reconstruction Error
     z_dist = model.encode(input, input_static)
@@ -80,13 +85,15 @@ def display_vae(
     apache_clim = np.min(apache_score), np.max(apache_score)
 
     pca_embeddings, pca, pca_limits = latent_space_pca(
-        z_flat.numpy(), mortality_rate, components=2
+        z_flat.numpy(), mortality_rate, components=2, title=None
     )
     savefig(save_dir / "latent_space_pca.pdf")
     plt.clf()
 
     latent_space(
-        pca_embeddings, apache_score, title="PCA Latent Space Representation (APACHE)"
+        pca_embeddings,
+        apache_score,
+        title=None,  # "PCA Latent Space Representation (APACHE)"
     )
     savefig(save_dir / "latent_space_pca_apache.pdf")
     plt.clf()
@@ -110,15 +117,26 @@ def display_vae(
     print(f"Picked Patients (Expired): {patients_expired}")
 
     for postfix, patient_group in zip([None, "Expired"], [patients, patients_expired]):
-        pat_title = f"- {postfix}" if postfix else ""
+        # pat_title = f"- {postfix}" if postfix else ""
         pat_postfix = f"_{postfix.lower()}" if postfix else ""
+
+        show_features = 5
+        reconstruction_sequences_grid(
+            input.cpu().numpy()[patient_group, :, :show_features],
+            x_hat.cpu().numpy()[patient_group, :, :show_features],
+            names=[f"Patient {idx}" for idx in patient_group],
+            feature_names=input_columns[:show_features]
+            if input_columns is not None
+            else None,
+            legend=False,
+        )
+        savefig(save_dir / f"reconstruction_grid{pat_postfix}.pdf")
 
         for i, pat in enumerate(patient_group):
             reconstruction_sequence(
                 input.cpu().numpy()[pat], x_hat.cpu().numpy()[pat], mean_predictor
             )
             savefig(save_dir / f"reconstructions_{i}{pat_postfix}.pdf")
-            plt.clf()
 
             mortality_rate = labels[pat, -24:, :4].cpu().numpy().sum(axis=1)
             apache_score = labels[pat, -24:, 8].cpu().numpy()
@@ -128,26 +146,22 @@ def display_vae(
             latent_space(
                 pat_z_pca,
                 mortality_rate,
-                title=f"PCA Latent Space - {i}{pat_title}",
+                title=None,  # f"PCA Latent Space - {i}{pat_title}",
                 connect=True,
                 clim=mortality_clim,
                 nlim=pca_limits,
             )
             savefig(save_dir / f"latent_space_pca_{i}{pat_postfix}.pdf")
-            plt.clf()
 
             latent_space(
                 pat_z_pca,
                 apache_score,
-                title=f"PCA Latent Space - {i}{pat_title} (APACHE)",
+                title=None,  # f"PCA Latent Space - {i}{pat_title} (APACHE)",
                 connect=True,
                 clim=apache_clim,
                 nlim=pca_limits,
             )
             savefig(save_dir / f"latent_space_pca_apache_{i}{pat_postfix}.pdf")
-            plt.clf()
-
-            plt.close()
 
     z_metrics = {
         "z_mean": z.mean().item(),
@@ -251,6 +265,7 @@ def main():
             input_static,
             labels,
             rng,
+            input_columns=test_data.timeseries_columns,
         )
 
 

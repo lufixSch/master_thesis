@@ -1,0 +1,50 @@
+{
+    "mean": {
+        "missing_values": 1.046072447842139,
+        "missing_patients": 2.323124406457741
+    },
+    "missing_values": {
+        "gender": 0.0003952850400423746,
+        "age": 0.0003952850400423746,
+        "height": 0.0869627088093224,
+        "weight": 1.8040809227533976,
+        "mortality": 0.008696270880932241,
+        "discharge": 0.0434813544046612,
+        "diagnosis": 0.12451478761334799,
+        "predicted_mortality": 6.300052968195366
+    },
+    "missing_patients": {
+        "gender": 0.009496676163345263,
+        "age": 0.009496676163345263,
+        "height": 0.275403608736946,
+        "weight": 2.1082621082621045,
+        "mortality": 0.018993352326690527,
+        "discharge": 0.11396011396010985,
+        "diagnosis": 2.1367521367521403,
+        "predicted_mortality": 13.912630579297247
+    },
+    "categories": {
+        "mortality": {
+            "Alive": 83.71639784946237,
+            "Expired": 16.283602150537636
+        },
+        "discharge": {
+            "Floor": 50.32111107595938,
+            "Death": 16.289268879116708,
+            "Step-Down Unit (SDU)": 9.115283621753298,
+            "Rehabilitation": 4.352004176025816,
+            "Skilled Nursing Facility": 4.131339175551267,
+            "Home": 3.6065677496915436,
+            "Telemetry": 3.291783985573729,
+            "Acute Care/Floor": 2.606852478724414,
+            "Other Hospital": 2.180549843399032,
+            "Other External": 1.557309627004967,
+            "Other ICU": 1.117956911006359,
+            "Other": 0.645781264829637,
+            "Nursing Home": 0.46228922142427786,
+            "ICU": 0.1645101078806669,
+            "Other Internal": 0.15581005409851625,
+            "Operating Room": 0.001581827960391028
+        }
+    }
+}

@@ -68,6 +68,16 @@ def main():
         type=int,
         help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
+    parser.add_argument(
+        "--trajectory-step",
+        type=int,
+        help="Step size for patient trajectory downsampling",
+    )
+    parser.add_argument(
+        "--random-static",
+        action="store_true",
+        help="Whether to use random values as static data",
+    )
 
     args = parser.parse_args()
 
@@ -127,6 +137,11 @@ def main():
         for k, slice in label_slices.items()
     }
 
+    # Overwrite Static data with random values
+    if args.random_static:
+        train_input_static = torch.randn_like(train_input_static).to(args.device)
+        input_static = torch.randn_like(input_static).to(args.device)
+
     for i, (chkp, save_dir) in enumerate(zip(model_chkp, save_dirs)):
         save_dir.mkdir(parents=True, exist_ok=True)
 
@@ -151,8 +166,9 @@ def main():
                 input,
                 input_static,
                 labels,
-                {col: slice[0] for col, (_, __, slice) in label_config.items()},
+                {col: slice[0] for col, (_, _, slice) in label_config.items()},
                 rng_1,
+                args.trajectory_step,
             )
             display_vae(
                 save_dir,
@@ -164,6 +180,7 @@ def main():
                 input_static,
                 labels,
                 rng_2,
+                input_columns=test_data.timeseries_columns,
             )
 
             if model.predictor is not None:
@@ -190,6 +207,7 @@ def main():
                     },
                     input,
                     input_static,
+                    labels,
                     targets,
                     rng_4,
                 )
@@ -202,6 +220,8 @@ def _run_single_batch_job(
     data_dir: Path,
     train_data_dir: Path,
     seed: int | None,
+    trajectory_step: int | None,
+    random_static: bool,
     device: str,
 ):
     """Execute a banchmarks on a single DSOM model as part of a batch"""
@@ -258,6 +278,11 @@ def _run_single_batch_job(
         for k, slice in label_slices.items()
     }
 
+    # Overwrite Static data with random values
+    if random_static:
+        train_input_static = torch.randn_like(train_input_static).to(device)
+        input_static = torch.randn_like(input_static).to(device)
+
     for i, (chkp, save_dir) in enumerate(zip(model_chkp, save_dirs)):
         save_dir.mkdir(parents=True, exist_ok=True)
 
@@ -284,6 +309,7 @@ def _run_single_batch_job(
                 labels,
                 {col: slice[0] for col, (_, __, slice) in label_config.items()},
                 rng_1,
+                trajectory_step
             )
             display_vae(
                 save_dir,
@@ -295,6 +321,7 @@ def _run_single_batch_job(
                 input_static,
                 labels,
                 rng_2,
+                input_columns=test_data.timeseries_columns,
             )
 
             if model.predictor is not None:
@@ -321,6 +348,7 @@ def _run_single_batch_job(
                     },
                     input,
                     input_static,
+                    labels,
                     targets,
                     rng_4,
                 )
@@ -369,6 +397,16 @@ def batch():
         type=int,
         help="Seed for pseudo random processes excluding torch. (Default: Based on the random seed in the training config)",
     )
+    parser.add_argument(
+        "--trajectory-step",
+        type=int,
+        help="Step size for patient trajectory downsampling",
+    )
+    parser.add_argument(
+        "--random-static",
+        action="store_true",
+        help="Whether to use random values as static data",
+    )
 
     parser.add_argument("--jobs", type=int, default=1, help="Number of parallel jobs")
 
@@ -392,6 +430,8 @@ def batch():
                     args.data,
                     args.train_data,
                     args.seed,
+                    args.trajectory_step,
+                    args.random_static,
                     args.device,
                 )
                 for name in models

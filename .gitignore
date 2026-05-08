@@ -8,3 +8,14 @@ dist/
 /logs/
 /models/
 /demos/
+
+!/plots
+/plots/*
+
+!/plots/data
+
+!/plots/benchmarks
+/plots/benchmarks/*
+!/plots/benchmarks/dsom
+/plots/benchmarks/dsom/*
+!/plots/benchmarks/dsom/experiments

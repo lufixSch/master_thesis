@@ -1,3 +1,4 @@
+from typing import Optional
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.metrics import (
@@ -11,7 +12,7 @@ from sklearn.metrics import (
 def roc_curve(
     targets: dict[str, np.ndarray],
     predictions: dict[str, np.ndarray],
-    title="ROC Curve",
+    title: Optional[str] = "ROC Curve",
 ):
     """Plot ROC curve for multiple predictors
 
@@ -19,7 +20,7 @@ def roc_curve(
         dict[str, float]: Area under ROC curve (AUROC) for each predictor
     """
 
-    plt.figure(figsize=(8, 6))
+    plt.figure(figsize=(5, 4))
 
     auc_score = {}
     for name, target in targets.items():
@@ -35,16 +36,20 @@ def roc_curve(
 
         auc_score[name] = roc_auc_score(target, prediction)
         fpr, tpr, _ = sklearn_roc_curve(target, prediction)
-        plt.plot(fpr, tpr, label=f"{name} (AUC = {auc_score[name]:.3f})")
+        plt.plot(fpr, tpr, label=f"{name} (AUROC = {auc_score[name]:.3f})")
 
     plt.plot([0, 1], [0, 1], "k--", label="Random classifier")
     plt.xlim([0.0, 1.0])
     plt.ylim([0.0, 1.05])
     plt.xlabel("False Positive Rate")
     plt.ylabel("True Positive Rate")
-    plt.title(title)
     plt.legend(loc="lower right")
     plt.grid(True)
+
+    if title:
+        plt.title(title)
+
+    plt.tight_layout()
 
     return auc_score
 
@@ -52,7 +57,7 @@ def roc_curve(
 def prc_curve(
     targets: dict[str, np.ndarray],
     predictions: dict[str, np.ndarray],
-    title="PRC Curve",
+    title: Optional[str] = "PRC Curve",
 ):
     """Plot PRC curve for multiple predictors
 
@@ -60,7 +65,7 @@ def prc_curve(
         dict[str, float]: Average precision score for each predictor
     """
 
-    plt.figure(figsize=(8, 6))
+    plt.figure(figsize=(5, 4))
 
     auprc_score = {}
     for name, target in targets.items():
@@ -92,8 +97,12 @@ def prc_curve(
     plt.ylim([0.0, 1.05])
     plt.xlabel("Recall")
     plt.ylabel("Precision")
-    plt.title(title)
     plt.legend(loc="upper right")
     plt.grid(True)
+
+    if title:
+        plt.title(title)
+
+    plt.tight_layout()
 
     return auprc_score

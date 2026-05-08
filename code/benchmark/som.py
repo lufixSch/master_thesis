@@ -11,12 +11,7 @@ from ..training import torch_deterministic, SomTrainingConfig, VaeTrainingConfig
 from ..data import eICUDataset
 from ..const import PLOT_DIR, DATA_DIR
 from ..models import SOM, ProbVAE
-from ..plot import (
-    som_usage,
-    som_trajectory,
-    labeled_som,
-    savefig,
-)
+from ..plot import som_usage, som_trajectory, labeled_som, savefig, set_font_sizes
 from .util import (
     savemetrics,
     pick_patient_groups,
@@ -31,6 +26,7 @@ from .clustering import (
     som_ami,
     som_purity,
 )
+from .trajectory import trajectory_jerk_score, trajectory_smoothness
 
 BATCH_SIZE = 100
 """Batch size for centroid calculation to reduce memory footprint"""
@@ -57,14 +53,11 @@ def som_labels(
     cnt = np.zeros(dim)
 
     for i, (x, y) in enumerate(centroids):
-        grid[x, y] += labels[i]
-        cnt[x, y] += 1
-
-    # Entries to which no vector is assigned are labeled as 0
-    cnt[cnt == 0] = 1
-    grid[cnt == 0] = 0
+        grid[y, x] += labels[i]
+        cnt[y, x] += 1
 
     if mean:
+        cnt[cnt == 0] = 1  # Ensures no divide by 0. grid[cnt == 0] are 0 anyways
         grid = np.divide(grid, cnt)
 
     if normalize:
@@ -85,18 +78,12 @@ def som_centroid_labels(centroids: np.ndarray, som_labels: np.ndarray):
 def display_som_clustering(
     name: str,
     title: str,
-    train_centroids: np.ndarray,
-    train_labels: np.ndarray,
     centroids: np.ndarray,
     labels: np.ndarray,
     som_dim: tuple[int, int],
     save_dir: Path,
 ):
-    labels = labels.astype(np.int64)  # Ensures integer labels
-
-    som_label = som_labels(
-        train_centroids, train_labels, som_dim, normalize=False, scale=False
-    )
+    som_label = som_labels(centroids, labels, som_dim, scale=False)
     morans_weights = som_morans_i_weights(som_dim)
     midx = morans_i(som_label.flatten(), morans_weights)
 
@@ -110,14 +97,14 @@ def display_som_clustering(
     )
 
     labeled_som(
-        train_centroids,
-        train_labels,
+        centroids,
+        labels,
         dim=som_dim,
-        title=title,
+        title=None,
     )
     savefig(save_dir / f"{name}.pdf")
 
-    return {"morans_i": midx, "ari": ari, "nmi": nmi, "purity": purity}
+    return {"morans_i": midx, "ari": ari, "nmi": nmi, "ami": ami, "purity": purity}
 
 
 def display_som(
@@ -135,6 +122,8 @@ def display_som(
     trajectory_step: int | None = None,
 ):
     """Display different SOM metrics"""
+
+    set_font_sizes(14, 24, 22)
 
     # Pass Training data through SOM
     train_centroids = np.array([])
@@ -156,10 +145,19 @@ def display_som(
     z = vae.encode(input, input_static).mean
     rows, cols = som(z)
     centroids = torch.stack([rows, cols], dim=2).cpu().numpy()
+    flat_centroids = _flatten(centroids)
 
     som_usage(train_centroids, dim=som.dim)
     savefig(save_dir / "som_usage.pdf")
     plt.clf()
+
+    # Trajectory
+    tr_smoothness = trajectory_smoothness(centroids)
+    tr_jerk = trajectory_jerk_score(centroids)
+    print(f"Trajectory | Smoothness: {tr_smoothness:.4}, Jerk: {tr_jerk:.4}")
+    savemetrics(
+        save_dir / "trajectory.json", {"smoothness": tr_smoothness, "jerk": tr_jerk}
+    )
 
     # SOM Clustering
     mortality_rate = labels[:, -1, 0].cpu().numpy()
@@ -170,15 +168,12 @@ def display_som(
     clustering_stats = {}
 
     for name, idx in label_names.items():
-        label = labels.flatten(0, 1).cpu().numpy()[:, idx]
-        train_label = train_labels.flatten(0, 1).cpu().numpy()[:, idx]
+        label = labels.cpu().flatten(0, 1).numpy()[:, idx]
 
         clustering_stats[name] = display_som_clustering(
             name,
             title_from_column(name),
-            train_centroids,
-            train_label,
-            _flatten(centroids),
+            flat_centroids,
             label,
             som.dim,
             save_dir,
@@ -186,24 +181,27 @@ def display_som(
 
         # Plot Patient trajectories
         labeled_som(
-            train_centroids,
-            train_label,
+            flat_centroids,
+            label,
             dim=som.dim,
-            title="Patient Trajectory for " + title_from_column(name),
+            title=None,  # "Patient Trajectory for " + title_from_column(name),
         )
         som_trajectory(downsample_trajectory(centroids[patients], trajectory_step))
         savefig(save_dir / f"{name}_trajectory.pdf")
 
         labeled_som(
-            train_centroids,
-            train_label,
+            flat_centroids,
+            label,
             dim=som.dim,
-            title="Expired Patient Trajectory " + title_from_column(name),
+            title=None,  # "Expired Patient Trajectory " + title_from_column(name),
         )
         som_trajectory(
             downsample_trajectory(centroids[patients_expired], trajectory_step)
         )
         savefig(save_dir / f"{name}_trajectory_expired.pdf")
+
+        labeled_som(flat_centroids, label, dim=som.dim, title=None, mean=False)
+        savefig(save_dir / f"{name}_count.pdf")
 
     savemetrics(save_dir / "som_clustering.json", clustering_stats)
 

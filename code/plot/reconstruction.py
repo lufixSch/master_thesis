@@ -70,7 +70,7 @@ def feature_reconstruction_error(
     error = np.square(original - reconstructed)
 
     # Create box plot of reconstruction error
-    plt.figure(figsize=(original.shape[-1] / 5, 5))
+    plt.figure(figsize=(original.shape[-1] * 0.2, 5))
     plt.boxplot(error, showfliers=False)
     plt.title("Reconstruction Error")
     plt.ylabel("Square Error")
@@ -88,7 +88,9 @@ def feature_reconstruction_error(
 
 
 def reconstruction_sequence(
-    original: np.ndarray, reconstructed: np.ndarray, mean: np.ndarray
+    original: np.ndarray,
+    reconstructed: np.ndarray,
+    mean: np.ndarray,
 ):
     """Plot original and reconstructed sequences for each feature in subplots.
 
@@ -99,7 +101,7 @@ def reconstruction_sequence(
     n_features = original.shape[1]
 
     # Create subplots - 1 row per feature
-    fig, axes = plt.subplots(n_features, 1, figsize=(12, 4 * n_features))
+    fig, axes = plt.subplots(n_features, 1, figsize=(10, 3 * n_features))
 
     if n_features == 1:
         axes = [axes]  # Handle single feature case
@@ -124,3 +126,85 @@ def reconstruction_sequence(
 
     plt.tight_layout()
     plt.subplots_adjust(right=0.85)  # Make space for legend
+
+
+def reconstruction_sequences_grid(
+    original: np.ndarray,
+    reconstructed: np.ndarray,
+    names: list[str] | None = None,
+    feature_names: list[str] | None = None,
+    legend: bool = True,
+):
+    """Plot original and reconstructed sequences for each feature and for multiple sequences in a grid
+
+    Args:
+        original (np.ndarray): Original input data for multiple entries [B x T x D]
+        recunstructed (np.ndarray): Reconstructed data from the model for multiple entries [B x T x D]
+        names (list[str]): Names for each entry (row names)
+        feature_names (list[str]): Names for each feature (collumn names)
+    """
+    n_entries = original.shape[0]
+    n_features = original.shape[2] if original.ndim == 3 else original.shape[1]
+
+    time_steps = original.shape[1]
+
+    # Create default names if not provided
+    if names is None:
+        names = [f"Patient {i + 1}" for i in range(n_entries)]
+
+    if feature_names is None:
+        feature_names = [f"Feature {i + 1}" for i in range(n_features)]
+
+    # Create subplots grid
+    fig, axes = plt.subplots(
+        n_entries, n_features, figsize=(3 * n_features, 2 * n_entries)
+    )
+
+    # Handle single row or single column case
+    if n_entries == 1 and n_features == 1:
+        axes = typing.cast(np.ndarray, np.array([[axes]]))
+    elif n_entries == 1:
+        axes = typing.cast(np.ndarray, np.array(axes).reshape(1, -1))
+    elif n_features == 1:
+        axes = typing.cast(np.ndarray, np.array(axes).reshape(-1, 1))
+    else:
+        axes = typing.cast(np.ndarray, axes)
+
+    time_axis = np.arange(time_steps)
+    xticks = np.linspace(0, time_steps, num=5)
+    yticks = [0, 0.5, 1]
+
+    for i in range(n_entries):
+        for j in range(n_features):
+            axis = axes[i, j]
+
+            orig_seq = original[i, :, j]
+            recon_seq = reconstructed[i, :, j]
+
+            # Plot original and reconstructed sequences
+            axis.plot(time_axis, orig_seq, label="Original", alpha=0.7, linewidth=2)
+            axis.plot(
+                time_axis, recon_seq, label="Reconstructed", alpha=0.7, linewidth=2
+            )
+            axis.set_ylim(-0.1, 1.1)
+            axis.set_yticks(yticks, [])  # fixed yticks without labels
+            axis.set_xticks(xticks, [])  # fixed xticks without labels
+            axis.grid(True)
+
+            # Don't repeat labels/titles
+            if i == 0:
+                axis.set_title(f"{feature_names[j]}")
+            if i == n_entries - 1:
+                axis.set_xlabel("Time Step")
+                axis.set_xticks(
+                    xticks, xticks.astype("int16")
+                )  # Show default labels for xticks
+            if j == 0:
+                axis.set_ylabel(names[i])
+                axis.set_yticks(yticks, yticks)  # Show default labels for yticks
+
+            # Only show legend once
+            if i == 0 and j == 0 and legend:
+                axis.legend()
+
+    plt.tight_layout()

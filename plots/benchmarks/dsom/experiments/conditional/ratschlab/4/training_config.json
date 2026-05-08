@@ -1,0 +1,61 @@
+{
+  "random_seed": 7959066755042905048,
+  "train_split": 0.85,
+  "batch_size": 300,
+  "epochs": 30,
+  "latent_dim": 50,
+  "som_dim": [
+    16,
+    16
+  ],
+  "vae_epochs": 100,
+  "som_epochs": 30,
+  "ft_epochs": 30,
+  "learning_rate": 0.001,
+  "decay_factor": 0.99,
+  "decay_steps": 7,
+  "ft_learning_rate": 0.0002,
+  "ft_decay_factor": 1.0,
+  "ft_decay_steps": 7,
+  "sample_z": true,
+  "skip_connections": false,
+  "som_learning_rate": 0.3,
+  "som_decay_factor": 0.5,
+  "som_decay_steps": 5.0,
+  "som_kernel": "PlusKernel",
+  "som_kernel_params": {
+    "weight": 0.25
+  },
+  "pred_hidden_dims": [
+    10
+  ],
+  "theta": 1.0,
+  "eta": 2.0,
+  "kl_weight": 0.0,
+  "kl_weight_max": 1.0,
+  "kl_anneal_time": 200,
+  "kl_anneal_warmup": 10,
+  "ts_weight": 0,
+  "ts_weight_max": 0.0,
+  "ts_anneal_time": 200,
+  "ts_anneal_warmup": 10,
+  "dropout": 0.5,
+  "encoder_decoder_type": "FCNNEncoderDecoder",
+  "type_specific": {
+    "layer_dims": [
+      500,
+      500,
+      2000
+    ]
+  },
+  "conditional_layers": [
+    10
+  ],
+  "max_gradient": null,
+  "norm": "layer",
+  "conditional": true,
+  "gated": false,
+  "gate_dropout": 0.0,
+  "use_static": true,
+  "ft_balanced": 0
+}

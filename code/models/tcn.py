@@ -3,7 +3,6 @@ import torch
 from .base import ResidualBlock, NormVariant
 from .encoder_decoder import EncoderDecoder
 
-
 class TCNBlock(ResidualBlock):
     """Temporal Convolution Block"""
 
@@ -19,71 +18,22 @@ class TCNBlock(ResidualBlock):
     ) -> None:
         super().__init__(in_dim, out_dim, dropout, norm, residual_con)
 
-        padding = (kernel_size - 1) * dilation
+        self.padding = (kernel_size - 1) * dilation
 
-        self.conv1 = nn.Conv1d(in_dim, out_dim, kernel_size, padding=padding)
-        self.conv2 = nn.Conv1d(out_dim, out_dim, kernel_size, padding=padding)
+        self.conv1 = nn.Conv1d(
+            in_dim, out_dim, kernel_size, padding=self.padding, dilation=dilation
+        )
 
         self.activation1 = nn.Sequential(
-            nn.LeakyReLU(), self.Norm(out_dim), self.Dropout(dropout)
-        )
-        self.activation2 = nn.Sequential(
             nn.LeakyReLU(), self.Norm(out_dim), self.Dropout(dropout)
         )
 
     def _forward(self, x):
         x = x.transpose(1, 2)  # Reshape for conv1d: (batch, channels, length)
-        h = self.conv1(x)
+        h = self.conv1(x)[:, :, : -self.padding]
         h = h.transpose(1, 2)  # Reshape back to (batch, length, channels)
 
-        h = self.activation1(h)
-
-        h = h.transpose(1, 2)  # Reshape for conv1d: (batch, channels, length)
-        y = self.conv2(h)
-        y = y.transpose(1, 2)  # Reshape back to (batch, length, channels)
-
-        return self.activation2(y)
-
-
-class TCNTransposeBlock(ResidualBlock):
-    """Temporal Convolution Block for the decoder"""
-
-    def __init__(
-        self,
-        in_dim,
-        out_dim,
-        dropout=None,
-        norm=None,
-        residual_con=False,
-        kernel_size: int = 1,
-        dilation: int = 1,
-    ) -> None:
-        super().__init__(in_dim, out_dim, dropout, norm, residual_con)
-
-        padding = (kernel_size - 1) * dilation
-
-        self.conv1 = nn.ConvTranspose1d(in_dim, out_dim, kernel_size, padding=padding)
-        self.conv2 = nn.ConvTranspose1d(out_dim, out_dim, kernel_size, padding=padding)
-
-        self.activation1 = nn.Sequential(
-            nn.LeakyReLU(), self.Dropout(dropout), self.Norm(out_dim), 
-        )
-        self.activation2 = nn.Sequential(
-            nn.LeakyReLU(), self.Dropout(dropout), self.Norm(out_dim)
-        )
-
-    def _forward(self, x):
-        x = x.transpose(1, 2)  # Reshape for conv1d: (batch, channels, length)
-        h = self.conv1(x)
-        h = h.transpose(1, 2)  # Reshape back to (batch, length, channels)
-
-        h = self.activation1(h)
-
-        h = h.transpose(1, 2)  # Reshape for conv1d: (batch, channels, length)
-        y = self.conv2(h)
-        y = y.transpose(1, 2)  # Reshape back to (batch, length, channels)
-
-        return self.activation2(y)
+        return self.activation1(h)
 
 
 class TCNEncoderDecoder(EncoderDecoder):
@@ -150,6 +100,7 @@ class TCNEncoderDecoder(EncoderDecoder):
                     dim,
                     dropout,
                     norm,
+                    kernel_size=kernel_size,
                     dilation=dilation,
                     residual_con=skip_con,
                 )
@@ -169,11 +120,12 @@ class TCNEncoderDecoder(EncoderDecoder):
             dilation = 2 ** (len(layer_dims) - 1 - i)
 
             decoder_layers.append(
-                TCNTransposeBlock(
+                TCNBlock(
                     current_dim,
                     dim,
                     None,
                     norm,
+                    kernel_size=kernel_size,
                     dilation=dilation,
                     residual_con=skip_con,
                 )
