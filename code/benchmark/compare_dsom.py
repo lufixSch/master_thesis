@@ -836,6 +836,9 @@ def main():
     baseline_dir: Path | None = args.baseline
     save_dir: Path = args.out or args.dir
 
+    if not save_dir.exists():
+        save_dir.mkdir()
+
     labels_map = json.loads(args.labels) if args.labels else None
 
     set_font_sizes(12, 22, 16)
