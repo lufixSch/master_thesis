@@ -155,23 +155,6 @@ This script helps to find a representative model in a batch. It prints the index
 - `<metric_file>` is the name of the `.json` file containing the metric (i.e. `som_clustering` for `som_clustering.json` or `ft/som_clustering` for `ft/som_clustering.json`)
 - `<metric_name>` is the name of the metric with dot syntax (i.e. `mortality.morans_i` for `{ "mortality": { "morans_i": <value> } }`)
 
-## Configuration
-
-Most scripts accept command-line arguments for configuration. Common options include:
-
-- `--data-path`: Path to the data file (HDF5 format)
-- `--model-path`: Path to save/load model checkpoints
-- `--epochs`: Number of training epochs
-- `--batch-size`: Training batch size
-- `--learning-rate`: Optimizer learning rate
-- `--device`: Device to use (cuda, cpu, or rocm)
-
-Run any script with `--help` to see available options:
-
-```bash
-train_vae --help
-```
-
 ## Project Structure
 
 ```
