@@ -1,0 +1,19 @@
+{
+  "gender": {
+    "class": "CategoricalFeature"
+  },
+  "age": {
+    "class": "NumericFeature"
+  },
+  "height": {
+    "class": "NumericFeature"
+  },
+  "weight": {
+    "class": "NumericFeature"
+  },
+  "diagnosis": {
+    "class": "CategoricalPathFeature",
+    "drop": 4,
+    "keep": 2
+  }
+}

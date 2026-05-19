@@ -1,0 +1,43 @@
+{
+  "patient": {
+    "gender": {
+      "name": "gender",
+      "dtype": "category"
+    },
+    "age": {
+      "name": "age",
+      "dtype": "float64",
+      "mappings": {
+        "> 89": "90"
+      }
+    },
+    "admissionheight": {
+      "name": "height",
+      "dtype": "float64"
+    },
+    "admissionweight": {
+      "name": "weight",
+      "dtype": "float64"
+    },
+    "unitdischargestatus": {
+      "name": "mortality",
+      "dtype": "category"
+    },
+    "unitdischargelocation": {
+      "name": "discharge",
+      "dtype": "category"
+    }
+  },
+  "pastHistory": {
+    "pasthistorypath": {
+      "name": "diagnosis",
+      "dtype": "category"
+    }
+  },
+  "apachePatientResult": {
+    "predictedicumortality": {
+        "name": "predicted_mortality",
+        "dtype": "float64"
+    }
+  }
+}

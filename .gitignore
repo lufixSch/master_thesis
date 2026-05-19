@@ -5,7 +5,6 @@ __pycache__/
 **.egg-info
 dist/
 
-/data/
 /logs/
 /models/
 /demos/
@@ -23,3 +22,19 @@ report/slides*
 !/plots/benchmarks/dsom
 /plots/benchmarks/dsom/*
 !/plots/benchmarks/dsom/experiments
+
+
+!/data
+/data/*
+!/data/eicu/
+/data/eicu/*
+!/data/eicu/processed
+/data/eicu/processed/*
+!/data/eicu/processed/label_encoding.json
+!/data/eicu/processed/label_variables.json
+!/data/eicu/processed/static_columns.json
+!/data/eicu/processed/static_encoding.json
+!/data/eicu/processed/static_variables.json
+!/data/eicu/processed/timeseries_encoding.json
+!/data/eicu/processed/timeseries_variables.json
+
