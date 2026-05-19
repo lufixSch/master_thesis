@@ -1,0 +1,115 @@
+{
+  "gender": {
+    "class": "CategoricalFeature",
+    "config": {
+      "categories": ["Female", "Male"],
+      "default": -1,
+      "method": "one-hot",
+      "multiple_per_patient": false
+    }
+  },
+  "age": {
+    "class": "NumericFeature",
+    "config": {
+      "min": 40.0,
+      "max": 90.0,
+      "normal": 67.35012159840547,
+      "outlier_min": 0.0,
+      "outlier_max": 90.0,
+      "outlier_rejection": "normal"
+    }
+  },
+  "height": {
+    "class": "NumericFeature",
+    "config": {
+      "min": 152.4,
+      "max": 187.9,
+      "normal": 168.64249402621763,
+      "outlier_min": 142.2,
+      "outlier_max": 195.0,
+      "outlier_rejection": "normal"
+    }
+  },
+  "weight": {
+    "class": "NumericFeature",
+    "config": {
+      "min": 49.8,
+      "max": 136.3,
+      "normal": 85.90466215960164,
+      "outlier_min": 40.8,
+      "outlier_max": 186.84000000000816,
+      "outlier_rejection": "normal"
+    }
+  },
+  "diagnosis": {
+    "class": "CategoricalPathFeature",
+    "config": {
+      "categories": [
+        "Cardiovascular (R)/AICD",
+        "Cardiovascular (R)/Angina",
+        "Cardiovascular (R)/Arrhythmias",
+        "Cardiovascular (R)/Congestive Heart Failure",
+        "Cardiovascular (R)/Coronary Artery Bypass",
+        "Cardiovascular (R)/Exercise Tolerance",
+        "Cardiovascular (R)/Hypertension Requiring Treatment",
+        "Cardiovascular (R)/Myocardial Infarction",
+        "Cardiovascular (R)/Pacemaker",
+        "Cardiovascular (R)/Peripheral Vascular Disease",
+        "Cardiovascular (R)/Procedural Coronary Intervention",
+        "Cardiovascular (R)/Pulmonary Embolism",
+        "Cardiovascular (R)/Valve disease",
+        "Cardiovascular (R)/Venous Thrombosis",
+        "Cardiovascular (R)/s",
+        "Endocrine (R)/Cushing's Syndrome",
+        "Endocrine (R)/Hypercalcemia",
+        "Endocrine (R)/Hyperthyroidism",
+        "Endocrine (R)/Hypothyroidism",
+        "Endocrine (R)/Insulin Dependent Diabetes",
+        "Endocrine (R)/Non-Insulin Dependent Diabetes",
+        "Endocrine (R)/Recent Steroid Use (for > 10 days)",
+        "Gastrointestinal (R)/Cirrhosis",
+        "Gastrointestinal (R)/Hypersplenism",
+        "Gastrointestinal (R)/Peptic Ulcer Disease",
+        "Gastrointestinal (R)/s",
+        "Hematology/Oncology (R)",
+        "Infectious Disease (R)/AIDS",
+        "Infectious Disease (R)/HIV (only)",
+        "Infectious Disease (R)/Immunosuppression within past 6 months",
+        "Neurologic/Dementia",
+        "Neurologic/Intracranial Mass",
+        "Neurologic/Neuromuscular Disease",
+        "Neurologic/Seizures",
+        "Neurologic/Strokes",
+        "Neurologic/TIA(s)",
+        "No Health Problems",
+        "Not Obtainable",
+        "Not Performed",
+        "Performed",
+        "Pulmonary/Asthma",
+        "Pulmonary/COPD",
+        "Pulmonary/Home Oxygen",
+        "Pulmonary/Pulmonary Function Tests",
+        "Pulmonary/Respiratory Failure",
+        "Pulmonary/Restrictive Disease",
+        "Pulmonary/Sarcoidosis",
+        "Pulmonary/s",
+        "Renal  (R)/Chronic Stone Disease",
+        "Renal  (R)/Neurogenic Bladder",
+        "Renal  (R)/RTA",
+        "Renal  (R)/Renal Failure",
+        "Renal  (R)/Renal Insufficiency",
+        "Renal  (R)/s",
+        "Rheumatic/Dermato",
+        "Rheumatic/Rheumatoid Arthritis",
+        "Rheumatic/SLE",
+        "Rheumatic/Scleroderma",
+        "Rheumatic/Vasculitis"
+      ],
+      "default": -1,
+      "method": "one-hot",
+      "multiple_per_patient": true,
+      "drop": 4,
+      "keep": 2
+    }
+  }
+}

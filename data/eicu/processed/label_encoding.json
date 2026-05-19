@@ -1,0 +1,110 @@
+{
+  "mortality": {
+    "class": "HybridCategoricalFeature",
+    "config": {
+      "categories": ["Alive", "Expired"],
+      "default": 0,
+      "method": "label",
+      "multiple_per_patient": false,
+      "back_fill": [6, 12, 24]
+    }
+  },
+  "discharge": {
+    "class": "HybridGroupedCategoricalFeature",
+    "config": {
+      "categories": ["Home", "Floor", "Acute Care", "Death"],
+      "mappings": {
+        "Home": "Home",
+        "Rehabilitation": "Home",
+        "Nursing Home": "Home",
+        "Other": "Home",
+        "Other External": "Home",
+        "Floor": "Floor",
+        "Other Hospital": "Floor",
+        "Other Internal": "Floor",
+        "Skilled Nursing Facility": "Floor",
+        "Acute Care/Floor": "Acute Care",
+        "Operating Room": "Acute Care",
+        "Step-Down Unit (SDU)": "Acute Care",
+        "Telemetry": "Acute Care",
+        "ICU": "Acute Care",
+        "Other ICU": "Acute Care",
+        "Other ICU (CABG)": "Acute Care",
+        "Death": "Death"
+      },
+      "default": 0,
+      "method": "label",
+      "back_fill": [6, 12, 24]
+    }
+  },
+  "apache": {
+    "class": "DynamicApacheScore",
+    "config": {
+      "ts_thresholds": {
+        "temperature": {
+          "highs": [[41, 4], [39, 3], [38.5, 1]],
+          "lows": [[36, 1], [34, 2], [32, 3], [30, 4]]
+        },
+        "systemicmean": {
+          "highs": [[160, 4], [130, 3], [110, 2]],
+          "lows": [[70, 2], [50, 4]]
+        },
+        "heartrate": {
+          "highs": [[180, 4], [140, 3], [110, 2]],
+          "lows": [[70, 2], [55, 3], [40, 4]]
+        },
+        "respiration": {
+          "highs": [[50, 4], [35, 3], [25, 1]],
+          "lows": [[12, 1], [10, 3], [6, 4]]
+        },
+        "sodium": {
+          "highs": [[180, 4], [160, 3], [155, 2], [150, 1]],
+          "lows": [[130, 2], [120, 3], [111, 4]]
+        },
+        "potassium": {
+          "highs": [[7, 4], [6, 3], [5.5, 1]],
+          "lows": [[3.5, 1], [3, 2], [2.5, 4]]
+        },
+        "creatinine": {
+          "highs": [[3.5, 4], [2, 3], [1.5, 2]],
+          "lows": [[0.6, 2]]
+        },
+        "HCO3": {
+          "highs": [[52, 4], [41, 3], [32, 1]],
+          "lows": [[22, 2], [18, 3], [15, 4]]
+        }
+      },
+      "st_thresholds": {},
+      "max_fill": [6, 12, 24]
+    }
+  },
+  "risk": {
+    "class": "RiskScoreFeature",
+    "config": {
+      "k": 0.2,
+      "discharge_column": "discharge",
+      "discharge_categories": ["Home", "Floor", "Acute Care", "Death"],
+      "discharge_mappings": {
+        "Home": "Home",
+        "Rehabilitation": "Home",
+        "Nursing Home": "Home",
+        "Other": "Home",
+        "Other External": "Home",
+        "Floor": "Floor",
+        "Other Hospital": "Floor",
+        "Other Internal": "Floor",
+        "Skilled Nursing Facility": "Floor",
+        "Acute Care/Floor": "Acute Care",
+        "Operating Room": "Acute Care",
+        "Step-Down Unit (SDU)": "Acute Care",
+        "Telemetry": "Acute Care",
+        "ICU": "Acute Care",
+        "Other ICU": "Acute Care",
+        "Other ICU (CABG)": "Acute Care",
+        "Death": "Death"
+      },
+      "discharge_default": 0,
+      "mortality_column": "predicted_mortality"
+    }
+  }
+}

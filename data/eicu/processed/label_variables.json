@@ -1,0 +1,16 @@
+{
+  "mortality": {
+    "class": "HybridCategoricalFeature"
+  },
+  "discharge": {
+    "class": "HybridGroupedCategoricalFeature"
+  },
+  "apache": {
+    "class": "DynamicApacheScore"
+  },
+  "risk": {
+    "class": "RiskScoreFeature",
+    "discharge_column": "discharge",
+    "mortality_column": "predicted_mortality"
+  }
+}
