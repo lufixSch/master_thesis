@@ -2,7 +2,7 @@
 
 This repository contains all resources for my Master's Thesis on "Representation Learning for Hybrid Patient Data and Recovery Trajectory Visualization in the Patient Latent Space".
 
-The codebase provides a comprehensive framework for training, benchmarking, and comparing different deep SOM approaches on patient data. The full report can be found at [`report/main.pdf`](./report/main.pdf).
+The codebase provides a comprehensive framework for training, benchmarking, and comparing different deep SOM approaches on patient data.
 
 ## Abstract
 
