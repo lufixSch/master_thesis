@@ -9,6 +9,7 @@ dist/
 /models/
 /demos/
 
+report/
 report/assets
 report/slides*
 
