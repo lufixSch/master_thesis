@@ -4,6 +4,20 @@ This repository contains all resources for my Master's Thesis on "Representation
 
 The codebase provides a comprehensive framework for training, benchmarking, and comparing different deep SOM approaches on patient data. The full report can be found at [`report/main.pdf`](./report/main.pdf).
 
+## Abstract
+
+Intensive Care Units produce complex, high-dimensional data through continuous patient monitoring. The increasing data volume from high-frequency physiological recordings has become overwhelming for clinical caregivers to fully analyze and diagnose manually. Machine learning can breach this gap by extracting relevant insights from such data. However, clinical deployment requires strong predictive performance as well as explainability of the results. This thesis investigates deep Self-Organizing Map (SOM) architectures as a framework for patient state representation and visualization of the recovery trajectory in the latent space.
+
+The proposed approach integrates Variational Autoencoders (VAE) with Self-Organizing Maps to create a powerful and interpretable clustering framework. To address the temporal nature of patient data, multiple sequence modeling architectures including Long Short-Term Memory (LSTM) networks and Temporal Convolutional Networks (TCN), are investigated. Furthermore, static patient information such as demographics and admission diagnoses is integrated through conditioning mechanisms based on Conditional VAEs and Gated Residual Networks (GRN).
+
+Experiments were conducted on a filtered and preprocessed version of the eICU Collaborative Research Database, containing over $10,000$ patient stays. The models were evaluated on clustering performance as well as multiple downstream tasks including mortality, discharge location, and APACHE II score prediction. Models are first pretrained in a self-supervised manner and then fine-tuned on the downstream tasks using a multi-head prediction architecture.
+
+Results demonstrate that sequence modeling architectures and especially LSTM models, provide meaningful improvements in latent space structure and predictive performance compared to feed-forward baselines after fine-tuning. The LSTM models consistently achieved superior clustering metrics with improvements in Moran's I as well as NMI and enhanced predictive accuracy across all tasks. Experiments with static conditioning yielded mixed results, showing improvements in spatial autocorrelation (Moran's I) for most architectures while exhibiting inconsistent effects on cluster purity (NMI) as well as downstream tasks.
+
+Analysis of the patients recovery trajectory in the latent space revealed that patient state transitions remained hard to predict even with sequence models, indicating that explicit temporal regularization is necessary to enforce a smooth trajectory.
+
+This work lays the groundwork for interpretable representation learning of hybrid patient data and demonstrates the feasibility of combining sequence models, static conditioning, variational autoencoders and SOM visualization to support clinical decision making. While challenges remain in trajectory predictability and robustness of static conditioning, the experiments provide encouraging evidence for further investigation and refinement of these approaches.
+
 ## Install
 
 This project uses [`uv`](https://github.com/astral-sh/uv) to setup and manage its dependencies and virtual environment. While installation without `uv` is possible, it is not recommended and will therefore not be explained in this documentation.
